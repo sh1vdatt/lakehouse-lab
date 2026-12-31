@@ -1,7 +1,7 @@
-import { replay } from './log';
+import { commitTime, replay, statsOf } from './log';
 import type { AddFile, Commit, FileStats, TableState } from './types';
 
-// Read-only facts about a table, for the UI to display.
+// Read-only facts about a table, for every view to display.
 
 /**
  * - active: the latest version uses the file.
@@ -12,7 +12,7 @@ import type { AddFile, Commit, FileStats, TableState } from './types';
  */
 export type FileState = 'active' | 'removed' | 'orphan';
 
-export type StoredFile = {
+export type FileFact = {
   readonly path: string;
   readonly size: number;
   readonly state: FileState;
@@ -20,22 +20,33 @@ export type StoredFile = {
   readonly stats?: FileStats;
 };
 
-export type CommitSummary = {
+export type CommitFact = {
   readonly version: number;
   readonly fileName: string;
+  readonly timestamp: number;
   /** Missing when the commit has no `commitInfo`, which the protocol allows. */
   readonly operation?: string;
   readonly addedPaths: readonly string[];
+  readonly hasCheckpoint: boolean;
 };
 
-/** Every file in storage, in the order it was written. */
-export function listStoredFiles(state: TableState): StoredFile[] {
-  const latestVersion = state.log.at(-1)?.version ?? -1;
-  const active = new Set(replay(state.log, latestVersion).map((file) => file.path));
+export type TableFacts = {
+  /** In the order they were written. */
+  readonly files: readonly FileFact[];
+  /** Oldest first. */
+  readonly commits: readonly CommitFact[];
+};
+
+export function tableFacts(state: TableState): TableFacts {
+  return { files: listFiles(state), commits: state.log.map((commit) => describeCommit(commit, state.checkpoints)) };
+}
+
+function listFiles(state: TableState): FileFact[] {
+  const active = new Set(replay(state.log, state.log.at(-1)?.version ?? -1).map((file) => file.path));
   const mentioned = new Set<string>();
   const adds = new Map<string, AddFile>();
-  for (const commit of state.log) {
-    for (const action of commit.actions) {
+  for (const { actions } of state.log) {
+    for (const action of actions) {
       if ('add' in action) {
         mentioned.add(action.add.path);
         adds.set(action.add.path, action.add);
@@ -46,12 +57,13 @@ export function listStoredFiles(state: TableState): StoredFile[] {
   }
 
   return state.disk.map(({ path, size }) => {
-    const stats = adds.get(path)?.stats;
+    const add = adds.get(path);
+    const stats = add === undefined ? null : statsOf(add);
     return {
       path,
       size,
       state: active.has(path) ? 'active' : mentioned.has(path) ? 'removed' : 'orphan',
-      ...(stats === undefined ? {} : { stats: JSON.parse(stats) as FileStats }),
+      ...(stats === null ? {} : { stats }),
     };
   });
 }
@@ -64,16 +76,15 @@ export function storageTotals(state: TableState): { files: number; bytes: number
   };
 }
 
-export function listCommitsNewestFirst(state: TableState): CommitSummary[] {
-  return state.log.toSorted((a, b) => b.version - a.version).map(summarise);
-}
-
-function summarise({ version, fileName, actions }: Commit): CommitSummary {
+function describeCommit(commit: Commit, checkpoints: readonly number[]): CommitFact {
+  const { version, fileName, actions } = commit;
   const info = actions.find((action) => 'commitInfo' in action)?.commitInfo;
   return {
     version,
     fileName,
+    timestamp: commitTime(commit),
     ...(info === undefined ? {} : { operation: info.operation }),
     addedPaths: actions.flatMap((action) => ('add' in action ? [action.add.path] : [])),
+    hasCheckpoint: checkpoints.includes(version),
   };
 }

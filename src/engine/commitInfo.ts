@@ -1,21 +1,18 @@
 import type { CommitInfo } from './types';
 
 // `commitInfo` is free-form in the protocol, so these names and keys follow what
-// open-source Delta (Spark) writes. Fabric and Databricks may write other values.
-// Names and keys:
-// https://github.com/delta-io/delta/blob/master/spark/src/main/scala/org/apache/spark/sql/delta/DeltaOperations.scala
+// open-source Delta 4.1.0 (Spark) writes. Fabric and Databricks may write other values.
+// https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/DeltaOperations.scala
 //
 // The engine puts `commitInfo` first in each commit. The protocol requires that only
 // when In-Commit Timestamps are enabled, and allows it otherwise.
 // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#commit-provenance-information
 
 /**
- * [VERIFY] The operation name and the four keys are confirmed in DeltaOperations.scala.
- * Not confirmed against a real log: the exact values of `isManaged` and an empty
- * `description`. The source also writes a clustering parameter, left out here because
- * its key was not confirmed.
+ * `isManaged` is text, and `clusterBy` is "[]" when there is no clustering.
+ * [VERIFY] How an empty `description` is written. Not confirmed against a real log.
  */
-export function createTableInfo(at: number): CommitInfo {
+export function createTableInfo(at: number, properties: Readonly<Record<string, string>>): CommitInfo {
   return {
     timestamp: at,
     operation: 'CREATE TABLE',
@@ -23,7 +20,8 @@ export function createTableInfo(at: number): CommitInfo {
       isManaged: 'true',
       description: null,
       partitionBy: '[]',
-      properties: '{}',
+      clusterBy: '[]',
+      properties: JSON.stringify(properties),
     },
   };
 }
@@ -37,5 +35,6 @@ export function appendInfo(at: number): CommitInfo {
     timestamp: at,
     operation: 'WRITE',
     operationParameters: { mode: 'Append', partitionBy: '[]' },
+    isBlindAppend: true,
   };
 }

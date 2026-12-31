@@ -1,4 +1,4 @@
-import type { AddFile, Commit } from './types';
+import type { AddFile, Commit, FileStats } from './types';
 
 /**
  * Commit files are named with the version, zero-padded to 20 digits.
@@ -46,4 +46,41 @@ export function replay(log: readonly Commit[], version: number): AddFile[] {
     }
   }
   return [...active.values()];
+}
+
+const parsedStats = new WeakMap<AddFile, FileStats | null>();
+
+/** Stats are JSON text in the log. Returns null when there are none, or they are broken. */
+export function statsOf(file: AddFile): FileStats | null {
+  const known = parsedStats.get(file);
+  if (known !== undefined) return known;
+  const stats = parseStats(file.stats);
+  parsedStats.set(file, stats);
+  return stats;
+}
+
+function parseStats(text: string | undefined): FileStats | null {
+  if (!text) return null;
+  try {
+    const raw = JSON.parse(text) as Partial<FileStats> | null;
+    if (raw === null || typeof raw.numRecords !== 'number') return null;
+    return {
+      numRecords: raw.numRecords,
+      minValues: raw.minValues ?? {},
+      maxValues: raw.maxValues ?? {},
+      nullCount: raw.nullCount ?? {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function rowsIn(file: AddFile): number {
+  return statsOf(file)?.numRecords ?? 0;
+}
+
+/** When a commit happened, from its `commitInfo`. 0 when it has none. */
+export function commitTime(commit: Commit): number {
+  const info = commit.actions.find((action) => 'commitInfo' in action)?.commitInfo;
+  return info?.timestamp ?? 0;
 }

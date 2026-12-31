@@ -1,30 +1,42 @@
 import { appendInfo, createTableInfo } from './commitInfo';
-import { commitFileName, replay } from './log';
+import { queryCost } from './cost';
+import { commitFileName, replay, rowsIn } from './log';
 import { createRandom } from './random';
-import { makeAddFile, nextOrderId, SCHEMA_STRING } from './sampleData';
+import { makeAddFile, SCHEMA_STRING } from './sampleData';
+import { DEFAULT_SETTINGS, tableProperties } from './settings';
+import { canSkip } from './skipping';
 import type {
   Action,
-  AddFile,
   ApplyResult,
   Commit,
   DataFile,
   EngineEvent,
   ErrorCode,
   LogAction,
+  TableSettings,
   TableState,
 } from './types';
 
 type ActionOf<T extends Action['type']> = Extract<Action, { type: T }>;
 
-export function createInitialState(seed: number): TableState {
-  return { randomState: seed >>> 0, disk: [], log: [] };
+export function createInitialState(seed: number, settings: Partial<TableSettings> = {}): TableState {
+  return {
+    randomState: seed >>> 0,
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+    disk: [],
+    log: [],
+    checkpoints: [],
+    nextOrderId: 1,
+  };
 }
 
 /** The engine's only entry point. It never changes the state it is given. */
 export function apply(state: TableState, action: Action): ApplyResult {
+  if (action.type === 'createTable') return createTable(state, action);
+  if (state.log.length === 0) {
+    return fail(state, 'TABLE_NOT_FOUND', 'The table does not exist yet. Create it first.');
+  }
   switch (action.type) {
-    case 'createTable':
-      return createTable(state, action);
     case 'append':
       return append(state, action);
     case 'read':
@@ -37,8 +49,9 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
     return fail(state, 'TABLE_EXISTS', 'The table already exists.');
   }
   const random = createRandom(state.randomState);
-  const commit = nextCommit(state.log, [
-    { commitInfo: createTableInfo(action.at) },
+  const configuration = tableProperties(state.settings);
+  return addCommit({ ...state, randomState: random.state() }, [
+    { commitInfo: createTableInfo(action.at, configuration) },
     // Reader 1 and writer 2 is the protocol's own example, and needs no table features.
     // Fabric, Databricks and open-source Delta may choose other defaults.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#protocol-evolution
@@ -52,20 +65,16 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
         format: { provider: 'parquet', options: {} },
         schemaString: SCHEMA_STRING,
         partitionColumns: [],
-        configuration: {},
+        configuration,
         createdTime: action.at,
       },
     },
   ]);
-  return {
-    state: { ...state, randomState: random.state(), log: [commit] },
-    events: [committed(commit)],
-  };
 }
 
+/** The files reach storage first. Then one commit makes them visible. */
 function append(state: TableState, action: ActionOf<'append'>): ApplyResult {
-  const { at, fileCount, rowsPerFile } = action;
-  if (state.log.length === 0) return tableNotFound(state);
+  const { at, fileCount, rowsPerFile, bytesPerRow, fullRange } = action;
   if (!isPositiveWhole(fileCount) || !isPositiveWhole(rowsPerFile)) {
     return fail(
       state,
@@ -75,53 +84,75 @@ function append(state: TableState, action: ActionOf<'append'>): ApplyResult {
   }
 
   const random = createRandom(state.randomState);
-  const firstOrderId = nextOrderId(state.log);
-  const adds: AddFile[] = Array.from({ length: fileCount }, (_, index) =>
+  const adds = Array.from({ length: fileCount }, (_, index) =>
     makeAddFile(random, {
       index,
-      firstOrderId: firstOrderId + index * rowsPerFile,
+      firstOrderId: state.nextOrderId + index * rowsPerFile,
       rows: rowsPerFile,
       at,
+      ...(bytesPerRow === undefined ? {} : { bytesPerRow }),
+      ...(fullRange === undefined ? {} : { fullRange }),
     }),
   );
-
-  // Step 1: the files reach storage. Readers cannot see them yet.
   const files: DataFile[] = adds.map(({ path, size }) => ({ path, size, createdAt: at }));
-  // Step 2: a single commit makes all of them visible together, because the commit
-  // file is the unit of atomicity.
+  const withFiles: TableState = {
+    ...state,
+    randomState: random.state(),
+    nextOrderId: state.nextOrderId + fileCount * rowsPerFile,
+    disk: [...state.disk, ...files],
+  };
+  // The commit file is the unit of atomicity, so readers see all of the files or none.
   // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries
-  const commit = nextCommit(state.log, [
-    { commitInfo: appendInfo(at) },
-    ...adds.map((add) => ({ add })),
-  ]);
+  const result = addCommit(withFiles, [{ commitInfo: appendInfo(at) }, ...adds.map((add) => ({ add }))]);
+  const written = files.map((file): EngineEvent => ({ type: 'fileWritten', file }));
+  return { state: result.state, events: [...written, ...result.events] };
+}
 
+/**
+ * Takes the next version number, starting at 0. Open-source Delta then writes a
+ * checkpoint when the version is above 0 and divisible by `delta.checkpointInterval`.
+ * The protocol itself sets no interval.
+ * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/DeltaConfig.scala
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#checkpoints
+ */
+function addCommit(state: TableState, actions: readonly LogAction[]): ApplyResult {
+  const version = (state.log.at(-1)?.version ?? -1) + 1;
+  const commit: Commit = { version, fileName: commitFileName(version), actions };
+  const hasCheckpoint = version > 0 && version % state.settings.checkpointInterval === 0;
   return {
     state: {
-      randomState: random.state(),
-      disk: [...state.disk, ...files],
+      ...state,
       log: [...state.log, commit],
+      checkpoints: hasCheckpoint ? [...state.checkpoints, version] : state.checkpoints,
     },
     events: [
-      ...files.map((file): EngineEvent => ({ type: 'fileWritten', file })),
-      committed(commit),
+      {
+        type: 'committed',
+        version,
+        fileName: commit.fileName,
+        addedPaths: actions.flatMap((action) => ('add' in action ? [action.add.path] : [])),
+      },
+      ...(hasCheckpoint ? [{ type: 'checkpointWritten', version } as const] : []),
     ],
   };
 }
 
 function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
-  const latest = state.log.at(-1);
-  if (latest === undefined) return tableNotFound(state);
-
-  const version = action.version ?? latest.version;
+  const latest = state.log.at(-1)?.version ?? 0;
+  const version = action.version ?? latest;
   if (!state.log.some((commit) => commit.version === version)) {
-    return fail(
-      state,
-      'VERSION_NOT_FOUND',
-      `Version ${version} does not exist. The latest version is ${latest.version}.`,
-    );
+    return fail(state, 'VERSION_NOT_FOUND', `Version ${version} does not exist. The latest version is ${latest}.`);
   }
 
   const activeFiles = replay(state.log, version);
+  const { filter } = action;
+  const scanned = filter === undefined ? activeFiles : activeFiles.filter((file) => !canSkip(file, filter));
+  const skipped = filter === undefined ? [] : activeFiles.filter((file) => canSkip(file, filter));
+
+  const { checkpointVersion, usesCheckpoint, commitsReplayed } = logWork(state, version);
+  // Simplification: a scanned file is read in full. Real engines read only the columns
+  // and row groups they need.
+  const bytesRead = sum(scanned, (file) => file.size);
   return {
     state,
     events: [
@@ -129,31 +160,40 @@ function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
         type: 'readCompleted',
         version,
         activeFiles,
-        // Simplification: every active file is read in full. Real engines can skip
-        // files using stats, and can read only the columns and row groups they need.
-        filesScanned: activeFiles.length,
-        bytesRead: activeFiles.reduce((total, file) => total + file.size, 0),
+        scannedPaths: scanned.map((file) => file.path),
+        skippedPaths: skipped.map((file) => file.path),
+        filesScanned: scanned.length,
+        filesSkipped: skipped.length,
+        bytesRead,
+        rows: sum(activeFiles, rowsIn),
+        checkpointVersion,
+        commitsReplayed,
+        cost: queryCost({ usesCheckpoint, commitsReplayed, filesScanned: scanned.length, bytesRead }),
       },
     ],
   };
 }
 
-/** Each commit takes the next version number, starting at 0. */
-function nextCommit(log: readonly Commit[], actions: readonly LogAction[]): Commit {
-  const version = (log.at(-1)?.version ?? -1) + 1;
-  return { version, fileName: commitFileName(version), actions };
-}
-
-function committed({ version, fileName }: Commit): EngineEvent {
-  return { type: 'committed', version, fileName };
-}
-
-function tableNotFound(state: TableState): ApplyResult {
-  return fail(state, 'TABLE_NOT_FOUND', 'The table does not exist yet. Create it first.');
+/**
+ * A reader starts from the newest checkpoint that is not newer than the version it
+ * wants, then replays the commits after it.
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#checkpoints
+ */
+function logWork(state: TableState, version: number) {
+  const checkpointVersion = state.checkpoints.findLast((checkpoint) => checkpoint <= version) ?? null;
+  return {
+    checkpointVersion,
+    usesCheckpoint: checkpointVersion !== null,
+    commitsReplayed: checkpointVersion === null ? version + 1 : version - checkpointVersion,
+  };
 }
 
 function fail(state: TableState, code: ErrorCode, message: string): ApplyResult {
   return { state, events: [{ type: 'error', code, message }] };
+}
+
+function sum<T>(items: readonly T[], value: (item: T) => number): number {
+  return items.reduce((total, item) => total + value(item), 0);
 }
 
 function isPositiveWhole(value: number): boolean {

@@ -132,7 +132,7 @@ describe('add actions', () => {
       [101, 200],
       [201, 201],
     ]);
-    for (const s of stats) expect(s.nullCount).toEqual({ order_id: 0, order_date: 0, amount: 0 });
+    for (const s of stats) expect(s.nullCount).toEqual({ order_id: 0, customer_id: 0, order_date: 0, amount: 0 });
     // One row means one value, so min and max are the same.
     expect(stats[2]?.minValues).toEqual(stats[2]?.maxValues);
   });

@@ -1,0 +1,30 @@
+import type { QueryCost } from './types';
+
+/**
+ * INVENTED numbers. There is no official formula. They only show the direction and the
+ * rough size of each effect, for one worker with no cache that reads whole files.
+ */
+export const COST = {
+  /** Read one checkpoint. */
+  CHECKPOINT_READ_MS: 20,
+  /** Read one JSON commit. */
+  COMMIT_READ_MS: 5,
+  /** Open one data file and read its footer. */
+  FILE_OPEN_MS: 50,
+  /** Read speed: about 100 MB per second. */
+  BYTES_PER_MS: 100_000,
+} as const;
+
+export function queryCost(input: {
+  usesCheckpoint: boolean;
+  commitsReplayed: number;
+  filesScanned: number;
+  bytesRead: number;
+}): QueryCost {
+  const logMs =
+    (input.usesCheckpoint ? COST.CHECKPOINT_READ_MS : 0) +
+    input.commitsReplayed * COST.COMMIT_READ_MS;
+  const openMs = input.filesScanned * COST.FILE_OPEN_MS;
+  const readMs = input.bytesRead / COST.BYTES_PER_MS;
+  return { logMs, openMs, readMs, totalMs: logMs + openMs + readMs };
+}

@@ -55,14 +55,16 @@ export type Metadata = {
 
 /**
  * Who did what, for people reading the history. The protocol lets a writer store any
- * valid JSON here. These are the three fields this simulation writes.
+ * valid JSON here. These are the fields this simulation writes.
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#commit-provenance-information
  */
 export type CommitInfo = {
   readonly timestamp: number;
   readonly operation: string;
   /** Lists and maps are stored as JSON text, such as "[]". */
-  readonly operationParameters: Readonly<Record<string, string | null>>;
+  readonly operationParameters: Readonly<Record<string, string | boolean | null>>;
+  /** True when the write only added files and read nothing. */
+  readonly isBlindAppend?: boolean;
 };
 
 export type LogAction =
@@ -88,24 +90,49 @@ export type DataFile = {
   readonly createdAt: number;
 };
 
+/** A range on one column, both ends included. */
+export type Filter = {
+  readonly column: string;
+  readonly min: number | string;
+  readonly max: number | string;
+};
+
+export type TableSettings = {
+  /** `delta.checkpointInterval` */
+  readonly checkpointInterval: number;
+};
+
 export type TableState = {
   /** Starts as the seed and moves on with every random draw. */
   readonly randomState: number;
+  readonly settings: TableSettings;
   readonly disk: readonly DataFile[];
   /** Empty means the table has not been created yet. */
   readonly log: readonly Commit[];
+  /** Versions that have a checkpoint, oldest first. */
+  readonly checkpoints: readonly number[];
+  /** The next `order_id` an append will use. */
+  readonly nextOrderId: number;
 };
 
-/** `at` is the time of the action, in milliseconds since the Unix epoch. */
+export type AppendInput = {
+  readonly fileCount: number;
+  readonly rowsPerFile: number;
+  /** Fixes the simulated row size. Without it, each file draws a random one. */
+  readonly bytesPerRow?: number;
+  /** Gives every file the full value range of `amount` and `customer_id`. */
+  readonly fullRange?: boolean;
+};
+
+type Timed = {
+  /** The time of the action, in milliseconds since the Unix epoch. */
+  readonly at: number;
+};
+
 export type Action =
-  | { readonly type: 'createTable'; readonly at: number; readonly name: string }
-  | {
-      readonly type: 'append';
-      readonly at: number;
-      readonly fileCount: number;
-      readonly rowsPerFile: number;
-    }
-  | { readonly type: 'read'; readonly at: number; readonly version?: number };
+  | ({ readonly type: 'createTable'; readonly name: string } & Timed)
+  | ({ readonly type: 'append' } & AppendInput & Timed)
+  | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed);
 
 export type ErrorCode =
   | 'TABLE_EXISTS'
@@ -113,16 +140,41 @@ export type ErrorCode =
   | 'VERSION_NOT_FOUND'
   | 'INVALID_APPEND';
 
+/** Simulated milliseconds. */
+export type QueryCost = {
+  readonly logMs: number;
+  readonly openMs: number;
+  readonly readMs: number;
+  readonly totalMs: number;
+};
+
+export type ReadCompleted = {
+  readonly type: 'readCompleted';
+  readonly version: number;
+  readonly activeFiles: readonly AddFile[];
+  readonly scannedPaths: readonly string[];
+  readonly skippedPaths: readonly string[];
+  readonly filesScanned: number;
+  readonly filesSkipped: number;
+  readonly bytesRead: number;
+  /** Rows in this table version. The filter does not change it. */
+  readonly rows: number;
+  /** The checkpoint the reader started from, or null. */
+  readonly checkpointVersion: number | null;
+  readonly commitsReplayed: number;
+  readonly cost: QueryCost;
+};
+
 export type EngineEvent =
   | { readonly type: 'fileWritten'; readonly file: DataFile }
-  | { readonly type: 'committed'; readonly version: number; readonly fileName: string }
   | {
-      readonly type: 'readCompleted';
+      readonly type: 'committed';
       readonly version: number;
-      readonly activeFiles: readonly AddFile[];
-      readonly filesScanned: number;
-      readonly bytesRead: number;
+      readonly fileName: string;
+      readonly addedPaths: readonly string[];
     }
+  | { readonly type: 'checkpointWritten'; readonly version: number }
+  | ReadCompleted
   | { readonly type: 'error'; readonly code: ErrorCode; readonly message: string };
 
 export type ApplyResult = {

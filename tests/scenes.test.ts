@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { planParquetRead, sampleParquetFile } from '../src/engine/parquet';
 import { storageTotals } from '../src/engine/inspect';
+import { CHALLENGES } from '../src/scenes/challenges';
 import { race, RACE_WRITES, tableWithLoads } from '../src/scenes/controls';
 import type { RaceWrite } from '../src/scenes/controls';
 import { describeEvents } from '../src/scenes/describe';
@@ -8,6 +9,7 @@ import { isStepDone, reduceScene, startScene } from '../src/scenes/runner';
 import type { SceneRun } from '../src/scenes/runner';
 import { findScene, SCENES } from '../src/scenes/scenes';
 import { FREE_PLAY_TOOLS, TOOLS } from '../src/scenes/tools';
+import type { ToolId } from '../src/scenes/tools';
 import type { Scene } from '../src/scenes/types';
 import { newTable, tableAt } from '../src/scenes/world';
 import type { TableWorld } from '../src/scenes/world';
@@ -159,5 +161,17 @@ describe('controls', () => {
       expect(table.error).toBeNull();
       if (TOOLS[id].group !== 'Time') expect(describeEvents(table.events)).not.toBe('');
     }
+  });
+});
+
+describe('challenges', () => {
+  const run = (start: TableWorld, tools: readonly ToolId[]) => tools.reduce((table, id) => TOOLS[id].run(table), start);
+
+  it.each(CHALLENGES.map((challenge) => [challenge.id, challenge] as const))('%s: unsolved at first, solvable, and the tempting fix fails', (_id, challenge) => {
+    const solved = (tools: readonly ToolId[]) => challenge.goals(run(challenge.start(), tools)).every((goal) => goal.isMet);
+    expect(solved([])).toBe(false);
+    expect(solved(challenge.solution)).toBe(true);
+    expect(solved(challenge.trap)).toBe(false);
+    for (const id of [...challenge.solution, ...challenge.trap]) expect(challenge.tools).toContain(id);
   });
 });

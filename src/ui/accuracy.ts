@@ -45,6 +45,7 @@ export const ACCURACY: readonly AccuracySection[] = [
       'The orders table, its values, and the file sizes: 20 bytes a row plus 1,000 bytes a file.',
       'The size of a deletion vector: 1,000 bytes.',
       'The Parquet file in scene 1 and its times.',
+      'The advisor calls a file small when it is under half of the target size. That is our rule of thumb.',
     ],
   },
   {

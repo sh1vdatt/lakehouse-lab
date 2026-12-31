@@ -1,16 +1,20 @@
 import { useEffect, useRef } from 'react';
+import { CHALLENGES } from '../scenes/challenges';
 import { findScene, SCENES } from '../scenes/scenes';
 import { ACCURACY } from './accuracy';
+import { AdvisorPage } from './AdvisorPage';
 import { useRoute } from './hooks';
 import { ImportPage } from './ImportPage';
-import { PlayPage } from './PlayPage';
+import { ChallengePage, ChallengesPage, PlayPage } from './PlayPage';
 import { ScenePage } from './ScenePage';
 import './styles.css';
 
 const LINKS = [
   { href: '#/', text: 'Scenes' },
   { href: '#/play', text: 'Free play' },
+  { href: '#/challenges', text: 'Challenges' },
   { href: '#/open', text: 'Your table' },
+  { href: '#/advisor', text: 'Advisor' },
 ] as const;
 
 export function App() {
@@ -28,7 +32,7 @@ export function App() {
     document.getElementById('content')?.focus();
   }, [route, title]);
 
-  const section = route === '' || route.startsWith('scene') ? '#/' : `#/${route}`;
+  const section = route === '' || route.startsWith('scene') ? '#/' : route.startsWith('challenge') ? '#/challenges' : `#/${route}`;
   return (
     <>
       <header className="top">
@@ -62,7 +66,13 @@ function findPage(route: string): { title: string | null; page: React.ReactNode 
     const scene = findScene(Number(id));
     if (scene) return { title: scene.title, page: <ScenePage scene={scene} /> };
   }
+  if (name === 'challenge') {
+    const challenge = CHALLENGES.find((entry) => entry.id === id);
+    if (challenge) return { title: challenge.title, page: <ChallengePage challenge={challenge} /> };
+  }
   if (name === 'play') return { title: 'Free play', page: <PlayPage /> };
+  if (name === 'challenges') return { title: 'Challenges', page: <ChallengesPage /> };
+  if (name === 'advisor') return { title: 'Advisor', page: <AdvisorPage /> };
   if (name === 'open') return { title: 'Your table', page: <ImportPage /> };
   if (name === 'accuracy') return { title: 'How accurate is this?', page: <AccuracyPage /> };
   return { title: null, page: <HomePage /> };

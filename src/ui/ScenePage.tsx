@@ -79,8 +79,8 @@ export function ScenePage({ scene }: { scene: Scene }) {
               </a>
             )}
             {isLast && !nextScene && (
-              <a className="button primary" href="#/play">
-                Next: free play
+              <a className="button primary" href="#/challenges">
+                Next: challenges
               </a>
             )}
             <button type="button" className="quiet" disabled={run.index === 0 && !run.hasRun && run.answer === null} onClick={() => dispatch({ type: 'restart' })}>

@@ -12,6 +12,7 @@ import type { LogSource } from '../import/types';
 import { formatBytes, formatCount } from '../scenes/format';
 import { newTable, runQuery } from '../scenes/world';
 import type { TableWorld } from '../scenes/world';
+import { AdvisorPage } from './AdvisorPage';
 import { Stage } from './Stage';
 
 type PlatformName = keyof typeof PLATFORMS;
@@ -28,6 +29,7 @@ export function ImportPage() {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showValues, setShowValues] = useState(false);
+  const [showAdvice, setShowAdvice] = useState(false);
 
   const open = async (getSource: () => LogSource | Promise<LogSource>) => {
     setError(null);
@@ -44,6 +46,20 @@ export function ImportPage() {
   };
   const openFiles = (picked: Promise<PickedFile[]> | PickedFile[]) => open(async () => folderSource(await picked, platform));
 
+  if (table !== null && showAdvice) {
+    const active = tableFacts(table.state).files.filter((file) => file.state === 'active' && !file.isDeletionVector);
+    return (
+      <>
+        <div className="page narrow">
+          <button type="button" onClick={() => setShowAdvice(false)}>
+            Back to your table
+          </button>
+        </div>
+        <AdvisorPage known={{ tableBytes: active.reduce((total, file) => total + file.size, 0), fileCount: active.length }} />
+      </>
+    );
+  }
+
   if (table !== null) {
     const facts = tableFacts(table.state);
     const active = facts.files.filter((file) => file.state === 'active' && !file.isDeletionVector);
@@ -59,6 +75,9 @@ export function ImportPage() {
             {first > 0 && <p className="note">The log starts at a checkpoint, because older entries were cleaned up. Earlier versions cannot be shown.</p>}
             <button type="button" className="primary" onClick={() => setTable(runQuery(table))}>
               Run a simulated query
+            </button>
+            <button type="button" onClick={() => setShowAdvice(true)}>
+              Get advice for this table
             </button>
             <label className="switch">
               <input type="checkbox" checked={showValues} onChange={(event) => setShowValues(event.target.checked)} />

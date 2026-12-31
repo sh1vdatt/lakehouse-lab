@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react';
 import { tableFacts } from '../engine/inspect';
 import { commitToText } from '../engine/log';
 import { describeEvents } from '../scenes/describe';
+import { formatDate } from '../scenes/format';
+import { viewVersion } from '../scenes/world';
 import type { TableWorld, World } from '../scenes/world';
 import { CommitDetails, Details, FileDetails } from './Details';
 import { FilesView } from './FilesView';
 import { LogView } from './LogView';
-import { CostExplanation, QueryCard } from './Meters';
+import { CostExplanation, QueryCard, StorageMeter } from './Meters';
 
 const TABS = ['Files', 'Log'] as const;
 export type Tab = (typeof TABS)[number];
@@ -19,7 +21,12 @@ function rememberTab(tab: Tab) {
 
 type Selection = { readonly tableId: string; readonly path: string } | { readonly tableId: string; readonly version: number };
 
-export function Stage({ world }: { world: World }) {
+type Props = {
+  world: World;
+  onChange: (change: (world: World) => World) => void;
+};
+
+export function Stage({ world, onChange }: Props) {
   const [current, setCurrent] = useState<Tab>(chosenTab);
   const [selection, setSelection] = useState<Selection | null>(null);
 
@@ -28,9 +35,13 @@ export function Stage({ world }: { world: World }) {
     setCurrent(next);
   };
 
-  const tables = useMemo(() => world.tables.map((table) => ({ table, facts: tableFacts(table.state) })), [world]);
+  const tables = useMemo(
+    () => world.tables.map((table) => ({ table, facts: tableFacts(table.state, table.viewVersion ?? undefined) })),
+    [world],
+  );
   const isPair = tables.length > 1;
-  const scaleMs = Math.max(...world.tables.map((table) => table.read?.cost.totalMs ?? 0));
+  const scaleMs = Math.max(...world.tables.flatMap((table) => [table.read?.cost.totalMs ?? 0, table.previousRead?.cost.totalMs ?? 0]));
+  const scaleBytes = Math.max(...tables.map(({ facts }) => facts.storage.bytes));
 
   return (
     <div className="stage">
@@ -88,6 +99,7 @@ export function Stage({ world }: { world: World }) {
             {statusText(table, isPair)}
           </p>
         ))}
+        {tables.length === 1 && tables[0] && <Timeline table={tables[0].table} onChange={onChange} />}
         <SelectionDetails selection={selection} world={world} onClose={() => setSelection(null)} />
       </div>
 
@@ -96,6 +108,9 @@ export function Stage({ world }: { world: World }) {
           <QueryCard key={table.id} table={table} scaleMs={scaleMs} showTitle={isPair} />
         ))}
         <CostExplanation />
+        {tables.map(({ table, facts }) => (
+          <StorageMeter key={table.id} storage={facts.storage} scaleBytes={scaleBytes} label={isPair ? table.label : null} />
+        ))}
       </div>
     </div>
   );
@@ -106,18 +121,44 @@ function statusText(table: TableWorld, isPair: boolean): string {
   return isPair && text !== '' ? `${table.label}: ${text}` : text;
 }
 
+function Timeline({ table, onChange }: { table: TableWorld; onChange: Props['onChange'] }) {
+  const latest = table.state.log.at(-1)?.version ?? 0;
+  const version = table.viewVersion ?? latest;
+  if (latest === 0) return null;
+  return (
+    <div className="timeline">
+      <label htmlFor="version">
+        Version <strong>{version}</strong> of {latest}
+        {version === latest && ' (latest)'}
+      </label>
+      <input
+        id="version"
+        type="range"
+        min={0}
+        max={latest}
+        value={version}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          onChange((world) => ({ tables: world.tables.map((entry) => viewVersion(entry, next)) }));
+        }}
+      />
+      <p className="note">Simulated clock: {formatDate(table.now)}</p>
+    </div>
+  );
+}
+
 function SelectionDetails({ selection, world, onClose }: { selection: Selection | null; world: World; onClose: () => void }) {
   if (selection === null) return null;
   const table = world.tables.find(({ id }) => id === selection.tableId);
   if (!table) return null;
-  const facts = tableFacts(table.state);
+  const facts = tableFacts(table.state, table.viewVersion ?? undefined);
   if ('path' in selection) {
     const index = facts.files.findIndex((file) => file.path === selection.path);
     const file = facts.files[index];
     if (!file) return null;
     return (
       <Details title={`File ${index + 1}`} onClose={onClose}>
-        <FileDetails file={file} />
+        <FileDetails file={file} now={table.now} />
       </Details>
     );
   }

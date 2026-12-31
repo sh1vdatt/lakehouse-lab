@@ -20,7 +20,7 @@ export const FULL_RANGE = {
 } as const;
 
 // Simulated size: a fixed cost per file (footer and metadata) plus a cost per row.
-const SIMULATED_BYTES_PER_FILE = 1_000;
+export const SIMULATED_BYTES_PER_FILE = 1_000;
 const SIMULATED_BYTES_PER_ROW = { min: 18, max: 22 };
 
 export function makeAddFile(
@@ -59,17 +59,24 @@ export function makeAddFile(
   const bytesPerRow =
     input.bytesPerRow ?? random.int(SIMULATED_BYTES_PER_ROW.min, SIMULATED_BYTES_PER_ROW.max);
 
+  return makeFile(random, { index, size: SIMULATED_BYTES_PER_FILE + rows * bytesPerRow, at, stats, dataChange: true });
+}
+
+export function makeFile(
+  random: Random,
+  input: { index: number; size: number; at: number; stats: FileStats; dataChange: boolean },
+): AddFile {
   return {
     // Data files must be uniquely named. The reference implementation uses a GUID.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#data-files-1
-    path: `part-${String(index).padStart(5, '0')}-${random.guid()}.snappy.parquet`,
+    path: `part-${String(input.index).padStart(5, '0')}-${random.guid()}.snappy.parquet`,
     partitionValues: {},
-    size: SIMULATED_BYTES_PER_FILE + rows * bytesPerRow,
-    modificationTime: at,
-    dataChange: true,
+    size: input.size,
+    modificationTime: input.at,
+    dataChange: input.dataChange,
     // `stats` is a JSON string in the log, as in the protocol's example `add` action.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
-    stats: JSON.stringify(stats),
+    stats: JSON.stringify(input.stats),
   };
 }
 

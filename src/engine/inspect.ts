@@ -1,21 +1,27 @@
 import { commitTime, replay, statsOf } from './log';
-import type { AddFile, Commit, FileStats, TableState } from './types';
+import type { AddFile, FileStats, TableState } from './types';
 
 // Read-only facts about a table, for every view to display.
 
 /**
- * - active: the latest version uses the file.
- * - removed: the log mentions the file, but the latest version does not use it. It
- *   stays in storage until VACUUM.
+ * How a file relates to the version being viewed:
+ * - active: this version uses the file.
+ * - removed: a commit up to this version removed it. It stays in storage until VACUUM.
  *   https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
+ * - later: a newer version adds it, so this version does not know it.
  * - orphan: the log never mentions the file, for example after a crash before the commit.
  */
-export type FileState = 'active' | 'removed' | 'orphan';
+export type FileState = 'active' | 'removed' | 'later' | 'orphan';
 
 export type FileFact = {
   readonly path: string;
   readonly size: number;
+  readonly createdAt: number;
   readonly state: FileState;
+  /** VACUUM deleted it. An active file that is gone makes this version unreadable. */
+  readonly isGone: boolean;
+  /** For a removed or orphan file: the first moment VACUUM may delete it. */
+  readonly vacuumAfter?: number;
   /** From the log. Missing for orphans and for files added without stats. */
   readonly stats?: FileStats;
 };
@@ -27,64 +33,130 @@ export type CommitFact = {
   /** Missing when the commit has no `commitInfo`, which the protocol allows. */
   readonly operation?: string;
   readonly addedPaths: readonly string[];
+  readonly removedPaths: readonly string[];
   readonly hasCheckpoint: boolean;
+  /** Files this version needs that VACUUM has deleted. Above 0, it cannot be read. */
+  readonly missingFiles: number;
+};
+
+export type StorageTotals = {
+  readonly files: number;
+  readonly bytes: number;
+  readonly activeBytes: number;
+  /** Removed files and orphans. */
+  readonly otherBytes: number;
 };
 
 export type TableFacts = {
-  /** In the order they were written. */
+  readonly latestVersion: number;
+  readonly version: number;
+  /** In the order they were first written, including the ones VACUUM deleted. */
   readonly files: readonly FileFact[];
   /** Oldest first. */
   readonly commits: readonly CommitFact[];
+  readonly storage: StorageTotals;
 };
 
-export function tableFacts(state: TableState): TableFacts {
-  return { files: listFiles(state), commits: state.log.map((commit) => describeCommit(commit, state.checkpoints)) };
+export function tableFacts(state: TableState, viewedVersion?: number): TableFacts {
+  const latestVersion = state.log.at(-1)?.version ?? -1;
+  const version = viewedVersion ?? latestVersion;
+  const files = listFiles(state, version);
+  return { latestVersion, version, files, commits: listCommits(state), storage: storageTotals(state) };
 }
 
-function listFiles(state: TableState): FileFact[] {
-  const active = new Set(replay(state.log, state.log.at(-1)?.version ?? -1).map((file) => file.path));
-  const mentioned = new Set<string>();
+function listFiles(state: TableState, version: number): FileFact[] {
+  const active = new Map(replay(state.log, version).map((file) => [file.path, file]));
   const adds = new Map<string, AddFile>();
-  for (const { actions } of state.log) {
-    for (const action of actions) {
+  const removedAt = new Map<string, number>();
+  const later = new Set<string>();
+  for (const commit of state.log) {
+    const isLater = commit.version > version;
+    for (const action of commit.actions) {
       if ('add' in action) {
-        mentioned.add(action.add.path);
-        adds.set(action.add.path, action.add);
-      } else if ('remove' in action) {
-        mentioned.add(action.remove.path);
+        const { path } = action.add;
+        if (!adds.has(path) || !isLater) adds.set(path, action.add);
+        if (isLater && !removedAt.has(path)) later.add(path);
+      } else if ('remove' in action && !isLater) {
+        removedAt.set(action.remove.path, action.remove.deletionTimestamp ?? 0);
       }
     }
   }
 
-  return state.disk.map(({ path, size }) => {
-    const add = adds.get(path);
+  const describe = (file: TableState['disk'][number], isGone: boolean): FileFact => {
+    const { path, size, createdAt } = file;
+    const fileState: FileState = active.has(path)
+      ? 'active'
+      : removedAt.has(path)
+        ? 'removed'
+        : later.has(path)
+          ? 'later'
+          : 'orphan';
+    const add = active.get(path) ?? adds.get(path);
     const stats = add === undefined ? null : statsOf(add);
+    const clock = fileState === 'removed' ? removedAt.get(path) : fileState === 'orphan' ? createdAt : undefined;
     return {
       path,
       size,
-      state: active.has(path) ? 'active' : mentioned.has(path) ? 'removed' : 'orphan',
+      createdAt,
+      state: fileState,
+      isGone,
+      ...(clock === undefined || isGone
+        ? {}
+        : { vacuumAfter: clock + state.settings.deletedFileRetentionMs }),
       ...(stats === null ? {} : { stats }),
     };
-  });
+  };
+
+  // Files of one write share a time, and their names start with a running number. This
+  // puts a deleted file back where it was, as long as each write has its own time.
+  return [
+    ...state.disk.map((file) => describe(file, false)),
+    ...state.vacuumed.map((file) => describe(file, true)),
+  ].sort((a, b) => a.createdAt - b.createdAt || compare(a.path, b.path));
 }
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Counts every file in storage, whether or not the table still uses it. */
-export function storageTotals(state: TableState): { files: number; bytes: number } {
-  return {
-    files: state.disk.length,
-    bytes: state.disk.reduce((total, file) => total + file.size, 0),
-  };
+export function storageTotals(state: TableState): StorageTotals {
+  const used = new Set(replay(state.log, state.log.at(-1)?.version ?? -1).map((file) => file.path));
+  let bytes = 0;
+  let activeBytes = 0;
+  for (const file of state.disk) {
+    bytes += file.size;
+    if (used.has(file.path)) activeBytes += file.size;
+  }
+  return { files: state.disk.length, bytes, activeBytes, otherBytes: bytes - activeBytes };
 }
 
-function describeCommit(commit: Commit, checkpoints: readonly number[]): CommitFact {
-  const { version, fileName, actions } = commit;
-  const info = actions.find((action) => 'commitInfo' in action)?.commitInfo;
-  return {
-    version,
-    fileName,
-    timestamp: commitTime(commit),
-    ...(info === undefined ? {} : { operation: info.operation }),
-    addedPaths: actions.flatMap((action) => ('add' in action ? [action.add.path] : [])),
-    hasCheckpoint: checkpoints.includes(version),
-  };
+function listCommits(state: TableState): CommitFact[] {
+  const gone = new Set(state.vacuumed.map((file) => file.path));
+  const checkpoints = new Set(state.checkpoints);
+  // Files this version needs that are gone, kept up to date commit by commit.
+  const missing = new Set<string>();
+
+  return state.log.map((commit) => {
+    const addedPaths: string[] = [];
+    const removedPaths: string[] = [];
+    for (const action of commit.actions) {
+      if ('add' in action) {
+        addedPaths.push(action.add.path);
+        if (gone.has(action.add.path)) missing.add(action.add.path);
+      } else if ('remove' in action) {
+        removedPaths.push(action.remove.path);
+        missing.delete(action.remove.path);
+      }
+    }
+    const info = commit.actions.find((action) => 'commitInfo' in action)?.commitInfo;
+    return {
+      version: commit.version,
+      fileName: commit.fileName,
+      timestamp: commitTime(commit),
+      ...(info === undefined ? {} : { operation: info.operation }),
+      addedPaths,
+      removedPaths,
+      hasCheckpoint: checkpoints.has(commit.version),
+      missingFiles: missing.size,
+    };
+  });
 }

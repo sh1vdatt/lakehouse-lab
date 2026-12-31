@@ -11,7 +11,7 @@ export const COST = {
   COMMIT_READ_MS: 5,
   /** Open one data file and read its footer. */
   FILE_OPEN_MS: 50,
-  /** Read speed: about 100 MB per second. */
+  /** Read or write speed: about 100 MB per second. */
   BYTES_PER_MS: 100_000,
 } as const;
 
@@ -27,4 +27,9 @@ export function queryCost(input: {
   const openMs = input.filesScanned * COST.FILE_OPEN_MS;
   const readMs = input.bytesRead / COST.BYTES_PER_MS;
   return { logMs, openMs, readMs, totalMs: logMs + openMs + readMs };
+}
+
+/** A rewrite reads its input files like a query does, then writes the new bytes. */
+export function rewriteCostMs(readCost: QueryCost, bytesWritten: number): number {
+  return readCost.totalMs + bytesWritten / COST.BYTES_PER_MS;
 }

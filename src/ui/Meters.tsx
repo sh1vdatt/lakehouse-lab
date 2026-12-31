@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { COST } from '../engine/cost';
+import type { StorageTotals } from '../engine/inspect';
 import type { QueryCost, ReadCompleted } from '../engine/types';
 import { formatBytes, formatCount, formatMs, formatRows } from '../scenes/format';
 import type { TableWorld } from '../scenes/world';
@@ -12,12 +13,12 @@ const PARTS = [
 
 /** `scaleMs` is shared by all bars on screen, so their lengths can be compared. */
 export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; scaleMs: number; showTitle: boolean }) {
-  const { read } = table;
+  const { read, previousRead, isReadStale } = table;
   return (
     <section className="card" aria-label={`Query cost, ${table.label}`}>
       <h3>{showTitle ? table.label : 'Query cost'}</h3>
       {read === null ? (
-        <p className="note">No query yet.</p>
+        <p className="note">{previousRead && table.error ? 'The last query failed.' : 'No query yet.'}</p>
       ) : (
         <>
           <p className="big">
@@ -40,6 +41,8 @@ export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; sc
           <p className="note">
             Version {read.version}, all rows. {formatCount(read.filesScanned, 'file')} opened, {formatBytes(read.bytesRead)} read. The table has {formatRows(read.rows)}.
           </p>
+          {isReadStale && <p className="stale">The table has changed since this query.</p>}
+          {previousRead && !isReadStale && <p className="note">Query before this one: {formatMs(previousRead.cost.totalMs)}.</p>}
         </>
       )}
     </section>
@@ -55,6 +58,40 @@ function CostBar({ read, scaleMs }: { read: ReadCompleted; scaleMs: number }) {
         <span key={key} className={className} style={{ width: `${(cost[key] / Math.max(1, scaleMs)) * 100}%` }} title={`${name}: ${formatMs(cost[key])}`} />
       ))}
     </div>
+  );
+}
+
+export function StorageMeter({ storage, scaleBytes, label }: { storage: StorageTotals; scaleBytes: number; label: string | null }) {
+  const share = (bytes: number) => `${(bytes / Math.max(1, scaleBytes)) * 100}%`;
+  return (
+    <section className="card" aria-label={label === null ? 'Storage' : `Storage, ${label}`}>
+      <h3>{label === null ? 'Storage' : `Storage: ${label}`}</h3>
+      <p className="big">
+        {formatBytes(storage.bytes)} <small>simulated</small>
+      </p>
+      <div className="bar" role="img" aria-label={`${formatBytes(storage.activeBytes)} in use, ${formatBytes(storage.otherBytes)} not in use`}>
+        {storage.activeBytes > 0 && <span className="part-active" style={{ width: share(storage.activeBytes) }} />}
+        {storage.otherBytes > 0 && <span className="part-removed" style={{ width: share(storage.otherBytes) }} />}
+      </div>
+      <table className="legend">
+        <tbody>
+          <tr>
+            <th scope="row">
+              <span className="swatch part-active" aria-hidden="true" />
+              Used by the latest version
+            </th>
+            <td>{formatBytes(storage.activeBytes)}</td>
+          </tr>
+          <tr>
+            <th scope="row">
+              <span className="swatch part-removed" aria-hidden="true" />
+              Not used, but still stored
+            </th>
+            <td>{formatBytes(storage.otherBytes)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
   );
 }
 

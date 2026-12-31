@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { load, tableWithLoads } from '../src/scenes/controls';
+import { tableWithLoads } from '../src/scenes/controls';
 import { describeEvents } from '../src/scenes/describe';
 import { isStepDone, reduceScene, startScene } from '../src/scenes/runner';
 import type { SceneRun } from '../src/scenes/runner';
 import { findScene, SCENES } from '../src/scenes/scenes';
+import { FREE_PLAY_TOOLS, TOOLS } from '../src/scenes/tools';
 import type { Scene } from '../src/scenes/types';
-import { act, newTable, runQuery } from '../src/scenes/world';
+import { newTable, tableAt } from '../src/scenes/world';
+import type { TableWorld } from '../src/scenes/world';
 
 /** Plays a scene with the right answers, and returns the state after each finished step. */
 function play(scene: Scene): SceneRun[] {
@@ -64,6 +66,22 @@ describe('what the scenes claim', () => {
   it('scene 3: 260 ms against 5,221 ms, 20 times slower', () => {
     expect(playNumber(3).text[2]).toContain('260 ms against 5,221 ms: 20 times slower');
   });
+
+  it('scene 4: 19 times faster, double the storage, pays off at the second query', () => {
+    const { text } = playNumber(4);
+    expect(text[2]).toContain('19 times faster');
+    expect(text[3]).toContain('from 20.1 MB to 40.1 MB');
+    expect(text[3]).toContain('from query number 2');
+    expect(text[4]).toContain('no new version');
+  });
+
+  it('scene 5: works, deletes nothing, drops to half, then fails', () => {
+    const { runs, text } = playNumber(5);
+    expect(text[0]).toContain('500,000 rows');
+    expect(tableAt(runs[1]?.world ?? { tables: [] }).state.vacuumed).toHaveLength(0);
+    expect(text[2]).toContain('20.0 MB');
+    expect(tableAt(runs[3]?.world ?? { tables: [] }).error).toContain('50 are gone');
+  });
 });
 
 describe('controls', () => {
@@ -72,9 +90,12 @@ describe('controls', () => {
     expect(times).toEqual(times.toSorted((a, b) => a - b));
   });
 
-  it('every action is described for the status line', () => {
-    const loaded = act(newTable('t', 't'), load(100), load(100));
-    expect(describeEvents(loaded.events)).toBe('Versions 1 to 2 committed. 2 files added.');
-    expect(describeEvents(runQuery(loaded).events)).toMatch(/^Query on version 2: 2 files opened, \d+ ms \(simulated\)\.$/);
+  it('every free play tool works in a row, and is described', () => {
+    let table: TableWorld = newTable('t', 't');
+    for (const id of FREE_PLAY_TOOLS) {
+      table = TOOLS[id].run(table);
+      expect(table.error).toBeNull();
+      if (TOOLS[id].group !== 'Time') expect(describeEvents(table.events)).not.toBe('');
+    }
   });
 });

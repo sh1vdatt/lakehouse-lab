@@ -1,10 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { findScene, SCENES } from '../scenes/scenes';
 import { useRoute } from './hooks';
+import { PlayPage } from './PlayPage';
 import { ScenePage } from './ScenePage';
 import './styles.css';
 
-const LINKS = SCENES.map(({ number, title }) => ({ href: `#/scene/${number}`, text: `${number}. ${title}` }));
+const LINKS = [
+  ...SCENES.map(({ number, title }) => ({ href: `#/scene/${number}`, text: `${number}. ${title}` })),
+  { href: '#/play', text: 'Free play' },
+];
 
 export function App() {
   const route = useRoute() || `scene/${SCENES[0].number}`;
@@ -46,7 +50,8 @@ export function App() {
 }
 
 function findPage(route: string): { title: string; page: React.ReactNode } {
-  const [, id] = route.split('/');
+  const [name, id] = route.split('/');
+  if (name === 'play') return { title: 'Free play', page: <PlayPage /> };
   const scene = findScene(Number(id)) ?? SCENES[0];
   return { title: scene.title, page: <ScenePage scene={scene} /> };
 }

@@ -38,3 +38,17 @@ export function appendInfo(at: number): CommitInfo {
     isBlindAppend: true,
   };
 }
+
+export function optimizeInfo(at: number): CommitInfo {
+  return {
+    timestamp: at,
+    operation: 'OPTIMIZE',
+    operationParameters: {
+      predicate: '[]',
+      zOrderBy: '[]',
+      clusterBy: '[]',
+      auto: false,
+    },
+    isBlindAppend: false,
+  };
+}

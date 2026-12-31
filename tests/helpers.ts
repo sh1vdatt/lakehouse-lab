@@ -3,6 +3,7 @@ import type { Action, AddFile, EngineEvent, TableSettings, TableState } from '..
 
 export const T0 = Date.UTC(2026, 0, 1);
 export const MINUTE = 60_000;
+export const DAY = 24 * 60 * MINUTE;
 
 type WithoutTime<T> = T extends unknown ? Omit<T, 'at'> : never;
 export type Step = WithoutTime<Action>;

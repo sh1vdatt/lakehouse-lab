@@ -16,14 +16,19 @@ export function LogView({ facts, selectedVersion, onSelect }: Props) {
           <li key={commit.version}>
             <button
               type="button"
-              className="commit"
+              className={`commit${commit.version > facts.version ? ' newer' : ''}`}
               aria-pressed={commit.version === selectedVersion}
               onClick={() => onSelect(commit.version)}
             >
               <strong>Version {commit.version}</strong>
               <span>{commit.operation ?? 'Operation not recorded'}</span>
+              {commit.version === facts.version && <span className="tag">On screen</span>}
               {commit.hasCheckpoint && <span className="tag">Checkpoint</span>}
-              <span className="added">{formatCount(commit.addedPaths.length, 'file')} added</span>
+              {commit.missingFiles > 0 && <span className="tag bad">Not readable</span>}
+              <span className="added">
+                {formatCount(commit.addedPaths.length, 'file')} added
+                {commit.removedPaths.length > 0 && `, ${commit.removedPaths.length.toLocaleString('en')} removed`}
+              </span>
             </button>
           </li>
         ))}

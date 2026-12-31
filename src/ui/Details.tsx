@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { CommitFact, FileFact } from '../engine/inspect';
 import { formatBytes, formatCount, formatDate } from '../scenes/format';
-import { STATE_LABELS, STATE_TEXT } from './fileText';
+import { explainKind, KIND_LABELS, kindOf } from './fileText';
 
 /** The panel for a selected file or commit. The files and the log both open it. */
 export function Details({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
@@ -22,7 +22,7 @@ export function Details({ title, onClose, children }: { title: string; onClose: 
   );
 }
 
-export function FileDetails({ file }: { file: FileFact }) {
+export function FileDetails({ file, now }: { file: FileFact; now: number }) {
   const { stats } = file;
   return (
     <>
@@ -31,7 +31,7 @@ export function FileDetails({ file }: { file: FileFact }) {
         <dd className="code">{file.path}</dd>
         <dt>State</dt>
         <dd>
-          <strong>{STATE_LABELS[file.state]}.</strong> {STATE_TEXT[file.state]}
+          <strong>{KIND_LABELS[kindOf(file)]}.</strong> {explainKind(file, now)}
         </dd>
         <dt>Size</dt>
         <dd>{formatBytes(file.size)} (simulated)</dd>
@@ -71,7 +71,7 @@ export function CommitDetails({ commit, text }: { commit: CommitFact; text: stri
       <dl>
         <dt>What</dt>
         <dd>
-          {commit.operation ?? 'Not recorded'}: {formatCount(commit.addedPaths.length, 'file')} added
+          {commit.operation ?? 'Not recorded'}: {formatCount(commit.addedPaths.length, 'file')} added, {commit.removedPaths.length.toLocaleString('en')} removed
         </dd>
         <dt>When</dt>
         <dd>{commit.timestamp > 0 ? formatDate(commit.timestamp) : 'Not recorded'}</dd>
@@ -79,6 +79,12 @@ export function CommitDetails({ commit, text }: { commit: CommitFact; text: stri
           <>
             <dt>Checkpoint</dt>
             <dd>Yes. A reader can start here and skip every earlier commit.</dd>
+          </>
+        )}
+        {commit.missingFiles > 0 && (
+          <>
+            <dt>Readable</dt>
+            <dd>No. {formatCount(commit.missingFiles, 'file')} it needs {commit.missingFiles === 1 ? 'is' : 'are'} gone.</dd>
           </>
         )}
       </dl>

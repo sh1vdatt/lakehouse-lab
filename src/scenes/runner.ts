@@ -18,7 +18,7 @@ export type RunnerAction =
   | { readonly type: 'restart' }
   | { readonly type: 'run' }
   | { readonly type: 'answer'; readonly option: number }
-  /** A control changed the world, such as the number of loads. */
+  /** A view control changed the world, such as the time slider. */
   | { readonly type: 'change'; readonly change: (world: World) => World };
 
 export function startScene(scene: Scene): SceneRun {

@@ -1,6 +1,7 @@
-import type { FileFact, FileState, TableFacts } from '../engine/inspect';
+import type { FileFact, TableFacts } from '../engine/inspect';
 import { formatBytes, formatCount } from '../scenes/format';
-import { STATE_LABELS } from './fileText';
+import { KIND_LABELS, kindOf } from './fileText';
+import type { FileKind } from './fileText';
 
 // Block area follows bytes on a fixed scale. The smallest blocks still fit a label.
 const MIN_SIDE_PX = 52;
@@ -22,14 +23,14 @@ type Props = {
 
 export function FilesView({ facts, highlighted, selectedPath, onSelect }: Props) {
   const { files } = facts;
-  const counts = new Map<FileState, number>();
-  for (const file of files) counts.set(file.state, (counts.get(file.state) ?? 0) + 1);
+  const counts = new Map<FileKind, number>();
+  for (const file of files) counts.set(kindOf(file), (counts.get(kindOf(file)) ?? 0) + 1);
   if (files.length === 0) return <p className="empty">The table exists, but it has no data files yet.</p>;
 
   return (
     <>
       <p className="note">
-        {[...counts].map(([state, count]) => `${count.toLocaleString('en')} ${STATE_LABELS[state].toLowerCase()}`).join(', ')}
+        {[...counts].map(([kind, count]) => `${count.toLocaleString('en')} ${KIND_LABELS[kind].toLowerCase()}`).join(', ')}
       </p>
       <ul className="blocks">
         {files.slice(0, MAX_BLOCKS).map((file, index) => (
@@ -66,18 +67,18 @@ function Block({
   isSelected: boolean;
   onSelect: (path: string) => void;
 }) {
-  const label = STATE_LABELS[file.state];
+  const kind = kindOf(file);
   const side = blockSide(file.size);
   return (
     <button
       type="button"
-      className={`block ${file.state}${isHighlighted ? ' highlighted' : ''}`}
+      className={`block ${kind}${isHighlighted ? ' highlighted' : ''}`}
       style={{ width: side, height: side }}
       aria-pressed={isSelected}
-      aria-label={`File ${number}, ${label}, ${formatBytes(file.size)} simulated`}
+      aria-label={`File ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated`}
       onClick={() => onSelect(file.path)}
     >
-      <span>{label}</span>
+      <span>{KIND_LABELS[kind]}</span>
       <span>{formatBytes(file.size)}</span>
     </button>
   );

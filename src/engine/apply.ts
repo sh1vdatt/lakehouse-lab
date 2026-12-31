@@ -1,21 +1,22 @@
-import { appendInfo, createTableInfo } from './commitInfo';
+import { createTableInfo } from './commitInfo';
 import { queryCost } from './cost';
-import { commitFileName, replay, rowsIn } from './log';
+import { commitFileName, commitTime, replay, rowsIn } from './log';
 import { createRandom } from './random';
-import { makeAddFile, SCHEMA_STRING } from './sampleData';
-import { DEFAULT_SETTINGS, tableProperties } from './settings';
+import { SCHEMA_STRING } from './sampleData';
+import { DAY_MS, DEFAULT_SETTINGS, tableProperties } from './settings';
 import { canSkip } from './skipping';
 import type {
   Action,
   ApplyResult,
   Commit,
-  DataFile,
   EngineEvent,
   ErrorCode,
   LogAction,
   TableSettings,
   TableState,
 } from './types';
+import { filesToVacuum } from './vacuum';
+import { logWork, prepareWrite, sum } from './writes';
 
 type ActionOf<T extends Action['type']> = Extract<Action, { type: T }>;
 
@@ -24,6 +25,7 @@ export function createInitialState(seed: number, settings: Partial<TableSettings
     randomState: seed >>> 0,
     settings: { ...DEFAULT_SETTINGS, ...settings },
     disk: [],
+    vacuumed: [],
     log: [],
     checkpoints: [],
     nextOrderId: 1,
@@ -38,9 +40,12 @@ export function apply(state: TableState, action: Action): ApplyResult {
   }
   switch (action.type) {
     case 'append':
-      return append(state, action);
+    case 'optimize':
+      return writeAndCommit(state, action);
     case 'read':
       return read(state, action);
+    case 'vacuum':
+      return vacuum(state, action);
   }
 }
 
@@ -50,7 +55,7 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   }
   const random = createRandom(state.randomState);
   const configuration = tableProperties(state.settings);
-  return addCommit({ ...state, randomState: random.state() }, [
+  return addCommit({ ...state, randomState: random.state() }, 'CREATE TABLE', [
     { commitInfo: createTableInfo(action.at, configuration) },
     // Reader 1 and writer 2 is the protocol's own example, and needs no table features.
     // Fabric, Databricks and open-source Delta may choose other defaults.
@@ -72,40 +77,22 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   ]);
 }
 
-/** The files reach storage first. Then one commit makes them visible. */
-function append(state: TableState, action: ActionOf<'append'>): ApplyResult {
-  const { at, fileCount, rowsPerFile, bytesPerRow, fullRange } = action;
-  if (!isPositiveWhole(fileCount) || !isPositiveWhole(rowsPerFile)) {
-    return fail(
-      state,
-      'INVALID_APPEND',
-      `An append needs at least one file and one row per file, in whole numbers. Got ${fileCount} files and ${rowsPerFile} rows per file.`,
-    );
-  }
-
-  const random = createRandom(state.randomState);
-  const adds = Array.from({ length: fileCount }, (_, index) =>
-    makeAddFile(random, {
-      index,
-      firstOrderId: state.nextOrderId + index * rowsPerFile,
-      rows: rowsPerFile,
-      at,
-      ...(bytesPerRow === undefined ? {} : { bytesPerRow }),
-      ...(fullRange === undefined ? {} : { fullRange }),
-    }),
-  );
-  const files: DataFile[] = adds.map(({ path, size }) => ({ path, size, createdAt: at }));
+/** An ordinary write: the files reach storage, then one commit makes them visible. */
+function writeAndCommit(state: TableState, action: ActionOf<'append' | 'optimize'>): ApplyResult {
+  const prepared = prepareWrite(state, action);
+  if (!prepared.ok) return { state, events: [prepared.event] };
+  const { write, randomState, nextOrderId, summary } = prepared;
   const withFiles: TableState = {
     ...state,
-    randomState: random.state(),
-    nextOrderId: state.nextOrderId + fileCount * rowsPerFile,
-    disk: [...state.disk, ...files],
+    randomState,
+    nextOrderId,
+    disk: [...state.disk, ...write.files],
   };
   // The commit file is the unit of atomicity, so readers see all of the files or none.
   // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries
-  const result = addCommit(withFiles, [{ commitInfo: appendInfo(at) }, ...adds.map((add) => ({ add }))]);
-  const written = files.map((file): EngineEvent => ({ type: 'fileWritten', file }));
-  return { state: result.state, events: [...written, ...result.events] };
+  const result = addCommit(withFiles, write.operation, write.actions);
+  const written = write.files.map((file): EngineEvent => ({ type: 'fileWritten', file }));
+  return { state: result.state, events: [...written, ...result.events, ...summary] };
 }
 
 /**
@@ -115,7 +102,7 @@ function append(state: TableState, action: ActionOf<'append'>): ApplyResult {
  * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/DeltaConfig.scala
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#checkpoints
  */
-function addCommit(state: TableState, actions: readonly LogAction[]): ApplyResult {
+function addCommit(state: TableState, operation: string, actions: readonly LogAction[]): ApplyResult {
   const version = (state.log.at(-1)?.version ?? -1) + 1;
   const commit: Commit = { version, fileName: commitFileName(version), actions };
   const hasCheckpoint = version > 0 && version % state.settings.checkpointInterval === 0;
@@ -130,7 +117,9 @@ function addCommit(state: TableState, actions: readonly LogAction[]): ApplyResul
         type: 'committed',
         version,
         fileName: commit.fileName,
+        operation,
         addedPaths: actions.flatMap((action) => ('add' in action ? [action.add.path] : [])),
+        removedPaths: actions.flatMap((action) => ('remove' in action ? [action.remove.path] : [])),
       },
       ...(hasCheckpoint ? [{ type: 'checkpointWritten', version } as const] : []),
     ],
@@ -140,14 +129,44 @@ function addCommit(state: TableState, actions: readonly LogAction[]): ApplyResul
 function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
   const latest = state.log.at(-1)?.version ?? 0;
   const version = action.version ?? latest;
-  if (!state.log.some((commit) => commit.version === version)) {
+  const commit = state.log.find((entry) => entry.version === version);
+  if (commit === undefined) {
     return fail(state, 'VERSION_NOT_FOUND', `Version ${version} does not exist. The latest version is ${latest}.`);
+  }
+
+  // Delta 4.1+ and Databricks Runtime 18+ refuse this even if VACUUM never ran. The
+  // latest version always works.
+  // https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/SnapshotManagement.scala
+  // https://learn.microsoft.com/en-us/azure/databricks/tables/history
+  const { blockTimeTravelPastRetention, deletedFileRetentionMs } = state.settings;
+  if (
+    blockTimeTravelPastRetention &&
+    version !== latest &&
+    commitTime(commit) < action.at - deletedFileRetentionMs
+  ) {
+    return fail(
+      state,
+      'BEYOND_RETENTION',
+      `Version ${version} is older than the ${deletedFileRetentionMs / DAY_MS}-day retention period, so this engine will not read it.`,
+    );
   }
 
   const activeFiles = replay(state.log, version);
   const { filter } = action;
   const scanned = filter === undefined ? activeFiles : activeFiles.filter((file) => !canSkip(file, filter));
   const skipped = filter === undefined ? [] : activeFiles.filter((file) => canSkip(file, filter));
+
+  // Time travel needs the data files as well as the log.
+  // https://docs.delta.io/delta-batch/#data-retention
+  const onDisk = new Set(state.disk.map((file) => file.path));
+  const missing = scanned.filter((file) => !onDisk.has(file.path));
+  if (missing.length > 0) {
+    return fail(
+      state,
+      'FILES_MISSING',
+      `Version ${version} needs ${scanned.length} ${scanned.length === 1 ? 'file' : 'files'}, but ${missing.length} ${missing.length === 1 ? 'is' : 'are'} gone. VACUUM deleted what this version needs.`,
+    );
+  }
 
   const { checkpointVersion, usesCheckpoint, commitsReplayed } = logWork(state, version);
   // Simplification: a scanned file is read in full. Real engines read only the columns
@@ -174,28 +193,28 @@ function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
   };
 }
 
-/**
- * A reader starts from the newest checkpoint that is not newer than the version it
- * wants, then replays the commits after it.
- * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#checkpoints
- */
-function logWork(state: TableState, version: number) {
-  const checkpointVersion = state.checkpoints.findLast((checkpoint) => checkpoint <= version) ?? null;
+/** VACUUM deletes data files only. It never touches the log. */
+function vacuum(state: TableState, action: ActionOf<'vacuum'>): ApplyResult {
+  const files = filesToVacuum(state, action.at);
+  const paths = files.map((file) => file.path);
+  const event: EngineEvent = {
+    type: 'vacuumed',
+    dryRun: action.dryRun === true,
+    paths,
+    bytes: sum(files, (file) => file.size),
+  };
+  if (event.dryRun || files.length === 0) return { state, events: [event] };
+  const gone = new Set(paths);
   return {
-    checkpointVersion,
-    usesCheckpoint: checkpointVersion !== null,
-    commitsReplayed: checkpointVersion === null ? version + 1 : version - checkpointVersion,
+    state: {
+      ...state,
+      disk: state.disk.filter((file) => !gone.has(file.path)),
+      vacuumed: [...state.vacuumed, ...files.map((file) => ({ ...file, vacuumedAt: action.at }))],
+    },
+    events: [event],
   };
 }
 
 function fail(state: TableState, code: ErrorCode, message: string): ApplyResult {
   return { state, events: [{ type: 'error', code, message }] };
-}
-
-function sum<T>(items: readonly T[], value: (item: T) => number): number {
-  return items.reduce((total, item) => total + value(item), 0);
-}
-
-function isPositiveWhole(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
 }

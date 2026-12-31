@@ -90,6 +90,8 @@ export type DataFile = {
   readonly createdAt: number;
 };
 
+export type VacuumedFile = DataFile & { readonly vacuumedAt: number };
+
 /** A range on one column, both ends included. */
 export type Filter = {
   readonly column: string;
@@ -100,6 +102,14 @@ export type Filter = {
 export type TableSettings = {
   /** `delta.checkpointInterval` */
   readonly checkpointInterval: number;
+  /** OPTIMIZE rewrites files smaller than this. */
+  readonly optimizeMinFileSize: number;
+  /** OPTIMIZE aims for files of this size. */
+  readonly optimizeTargetFileSize: number;
+  /** `delta.deletedFileRetentionDuration` */
+  readonly deletedFileRetentionMs: number;
+  /** Newer engines refuse old versions even when the files still exist. */
+  readonly blockTimeTravelPastRetention: boolean;
 };
 
 export type TableState = {
@@ -107,6 +117,8 @@ export type TableState = {
   readonly randomState: number;
   readonly settings: TableSettings;
   readonly disk: readonly DataFile[];
+  /** Files that VACUUM deleted, so the UI can show what is gone. */
+  readonly vacuumed: readonly VacuumedFile[];
   /** Empty means the table has not been created yet. */
   readonly log: readonly Commit[];
   /** Versions that have a checkpoint, oldest first. */
@@ -132,13 +144,17 @@ type Timed = {
 export type Action =
   | ({ readonly type: 'createTable'; readonly name: string } & Timed)
   | ({ readonly type: 'append' } & AppendInput & Timed)
-  | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed);
+  | ({ readonly type: 'optimize' } & Timed)
+  | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed)
+  | ({ readonly type: 'vacuum'; readonly dryRun?: boolean } & Timed);
 
 export type ErrorCode =
   | 'TABLE_EXISTS'
   | 'TABLE_NOT_FOUND'
   | 'VERSION_NOT_FOUND'
-  | 'INVALID_APPEND';
+  | 'INVALID_APPEND'
+  | 'FILES_MISSING'
+  | 'BEYOND_RETENTION';
 
 /** Simulated milliseconds. */
 export type QueryCost = {
@@ -171,10 +187,27 @@ export type EngineEvent =
       readonly type: 'committed';
       readonly version: number;
       readonly fileName: string;
+      readonly operation: string;
       readonly addedPaths: readonly string[];
+      readonly removedPaths: readonly string[];
     }
   | { readonly type: 'checkpointWritten'; readonly version: number }
   | ReadCompleted
+  | {
+      readonly type: 'optimized';
+      readonly filesRemoved: number;
+      readonly filesAdded: number;
+      readonly bytesWritten: number;
+      /** Simulated: read the old files, then write the new ones. */
+      readonly costMs: number;
+    }
+  | { readonly type: 'nothingToOptimize' }
+  | {
+      readonly type: 'vacuumed';
+      readonly dryRun: boolean;
+      readonly paths: readonly string[];
+      readonly bytes: number;
+    }
   | { readonly type: 'error'; readonly code: ErrorCode; readonly message: string };
 
 export type ApplyResult = {

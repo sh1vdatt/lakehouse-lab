@@ -158,7 +158,6 @@ export type OpenWrite = {
   readonly changesData: boolean;
   readonly files: readonly DataFile[];
   readonly actions: readonly LogAction[];
-  readonly txn?: Txn;
   readonly removedRows: Readonly<Record<string, readonly Filter[]>>;
 };
 

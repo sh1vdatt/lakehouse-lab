@@ -27,6 +27,12 @@ describe('DELETE by rewriting files (copy-on-write)', () => {
     expect(file && statsOf(file)).toMatchObject({ numRecords: 800, minValues: { order_id: 101 }, maxValues: { order_id: 900 } });
   });
 
+  it.each([false, true])('counts a row once when two deletes overlap (deletion vectors: %s)', (deletionVectors) => {
+    const { state, events } = table({ deletionVectors }, load(1_000), { type: 'delete', filter: ids(200, 700) }, { type: 'delete', filter: ids(651, 760) }, { type: 'delete', filter: ids(1, 100) });
+    expect(events.flatMap((entry) => (entry.type === 'rowsChanged' ? [entry.rows] : []))).toEqual([501, 60, 100]);
+    expect(query(state).rows).toBe(339);
+  });
+
   it('does not delete the same row twice, even after OPTIMIZE', () => {
     const once = table({}, ...loads(2, 1_000), { type: 'delete', filter: ids(5) }, { type: 'optimize' });
     const twice = runFrom(once.state, once.now, { type: 'delete', filter: ids(5) });
@@ -77,7 +83,7 @@ describe('DELETE with deletion vectors', () => {
 
   it('needs reader 3, writer 7 and the feature in both lists', () => {
     expect(base.state.log[0]?.actions).toContainEqual({
-      protocol: { minReaderVersion: 3, minWriterVersion: 7, readerFeatures: ['deletionVectors'], writerFeatures: ['deletionVectors'] },
+      protocol: { minReaderVersion: 3, minWriterVersion: 7, readerFeatures: ['deletionVectors'], writerFeatures: ['deletionVectors', 'appendOnly', 'invariants'] },
     });
   });
 
@@ -86,6 +92,25 @@ describe('DELETE with deletion vectors', () => {
     const purged = runFrom(two.state, two.now, { type: 'optimize', purge: true });
     expect(query(purged.state)).toMatchObject({ rows: 999_998, cost: { deletionVectorMs: 0 } });
     expect(runFrom(purged.state, purged.now, { type: 'optimize', purge: true }).events).toEqual([{ type: 'nothingToOptimize' }]);
+  });
+
+  it('gets tight bounds again in the clean-up', () => {
+    const { state } = table({ deletionVectors: true }, load(1_000), { type: 'delete', filter: ids(101, 150) }, { type: 'delete', filter: ids(1, 100) }, { type: 'delete', filter: ids(990, 2_000) }, { type: 'optimize', purge: true });
+    const [file] = addsIn(state, 5);
+    expect(file && statsOf(file)).toMatchObject({ numRecords: 839, minValues: { order_id: 151 }, maxValues: { order_id: 989 } });
+  });
+
+  it('shares one file between the vectors of a commit, and VACUUM keeps it while one is in use', () => {
+    const both = table({ deletionVectors: true }, ...loads(2, 1_000), { type: 'delete', filter: ids(991, 1_010) });
+    const vectors = addsIn(both.state, 3).map((file) => file.deletionVector);
+    expect(both.state.disk.filter((file) => file.kind === 'deletionVector')).toHaveLength(1);
+    expect(new Set(vectors.map((vector) => vector?.pathOrInlineDv)).size).toBe(1);
+    expect(new Set(vectors.map((vector) => vector?.offset)).size).toBe(2);
+    // The first data file goes. The second one still needs its vector.
+    const later = runFrom(both.state, both.now, { type: 'delete', filter: ids(1, 1_000) });
+    const vacuumed = runFrom(later.state, later.now + 8 * DAY, { type: 'vacuum' });
+    expect(event(vacuumed.events, 'vacuumed').paths).toHaveLength(1);
+    expect(query(vacuumed.state).rows).toBe(990);
   });
 
   it('is cleaned up by OPTIMIZE too, once more than 5% of a file is deleted', () => {

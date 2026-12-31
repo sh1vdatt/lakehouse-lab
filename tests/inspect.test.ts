@@ -27,6 +27,7 @@ describe('commitInfo', () => {
           timestamp: T0,
           operation: 'CREATE TABLE',
           operationParameters: { isManaged: 'true', description: null, partitionBy: '[]', clusterBy: '[]', properties: '{}' },
+          isBlindAppend: true,
         },
       },
       {

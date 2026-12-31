@@ -4,7 +4,9 @@ import { formatBytes, formatCount, formatMs, formatRows } from './format';
 /** One plain line about what just happened. Screen readers get it from the status line. */
 export function describeEvents(events: readonly EngineEvent[]): string {
   const commits = events.filter((event) => event.type === 'committed');
-  const parts = events.flatMap((event) => describe(event, commits.length));
+  // The start of a write is only news while the write is still open.
+  const isOver = events.some(({ type }) => type === 'committed' || type === 'conflict' || type === 'writeCrashed');
+  const parts = events.flatMap((event) => (isOver && event.type === 'writeStarted' ? [] : describe(event, commits.length)));
   if (commits.length > 1) {
     const added = commits.reduce((total, commit) => total + commit.addedPaths.length, 0);
     const first = commits[0]?.version ?? 0;

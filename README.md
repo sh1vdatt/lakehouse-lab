@@ -20,6 +20,7 @@ There is no backend, no login and no tracking. The 3D town is optional: the File
 ## How accurate is it?
 
 The Delta rules follow the [Delta protocol](https://github.com/delta-io/delta/blob/master/PROTOCOL.md), the public documentation and the source of open-source Delta 4.1.0. Each rule has a link in the code and a test.
+We also ran the same steps on real open-source Delta 4.1.0 with Spark, and corrected the app where it was wrong. The results are saved, so `npm test` repeats that comparison.
 All query times and file sizes are **simulated**: they show direction and rough size, not real speed.
 The app has [a page](https://sh1vdatt.github.io/lakehouse-lab/#/accuracy) that lists what is real, simplified, invented and not confirmed yet.
 
@@ -53,6 +54,7 @@ npm run build && npm run e2e
 - `src/city/`: the 3D town, driven only by engine state and events
 - `src/ui/`: React components
 - `tests/`: unit tests (Vitest). `e2e/`: browser tests (Playwright)
+- `tools/reality-check/`: runs the same steps on real open-source Delta. Needs Docker, see [run.sh](tools/reality-check/run.sh)
 
 Pushing to `main` lints, tests, builds and publishes the site to GitHub Pages.
 

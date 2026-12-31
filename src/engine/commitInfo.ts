@@ -8,10 +8,7 @@ import type { CommitInfo } from './types';
 // when In-Commit Timestamps are enabled, and allows it otherwise.
 // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#commit-provenance-information
 
-/**
- * `isManaged` is text, and `clusterBy` is "[]" when there is no clustering.
- * [VERIFY] How an empty `description` is written. Not confirmed against a real log.
- */
+/** `isManaged` is text, `clusterBy` is "[]" without clustering, and an empty `description` is null. */
 export function createTableInfo(at: number, properties: Readonly<Record<string, string>>): CommitInfo {
   return {
     timestamp: at,
@@ -23,6 +20,7 @@ export function createTableInfo(at: number, properties: Readonly<Record<string, 
       clusterBy: '[]',
       properties: JSON.stringify(properties),
     },
+    isBlindAppend: true,
   };
 }
 

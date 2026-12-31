@@ -1,0 +1,165 @@
+{
+  "about": "The steps that both the engine and open-source Delta run. All data is made up. A step has the same shape as an engine action, plus: 'times' repeats it, 'wait' lets time pass, and 'set' changes settings. 'sizesMatter' marks cases where the result depends on real file sizes.",
+  "cases": [
+    {
+      "name": "first-write",
+      "title": "Create a table, load 10 files, read it",
+      "steps": [
+        { "type": "append", "fileCount": 10, "rowsPerFile": 100 },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "small-files",
+      "title": "25 small loads, then OPTIMIZE twice",
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "times": 25 },
+        { "type": "read" },
+        { "type": "optimize" },
+        { "type": "read" },
+        { "type": "optimize" },
+        { "type": "read", "version": 25 }
+      ]
+    },
+    {
+      "name": "checkpoints",
+      "title": "11 loads with a checkpoint every 5 commits",
+      "settings": { "checkpointInterval": 5 },
+      "steps": [{ "type": "append", "fileCount": 1, "rowsPerFile": 100, "times": 11 }]
+    },
+    {
+      "name": "grouping",
+      "title": "OPTIMIZE with a small target, so it must choose and group files",
+      "sizesMatter": true,
+      "settings": { "optimizeMinFileSize": 30000, "optimizeTargetFileSize": 60000 },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 200, "times": 3 },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 1500, "times": 5 },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 9000, "times": 2 },
+        { "type": "optimize" },
+        { "type": "optimize" },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "vacuum",
+      "title": "VACUUM, orphans and time travel, with a retention of 12 seconds",
+      "settings": { "deletedFileRetentionMs": 12000, "blockTimeTravelPastRetention": true },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "times": 2 },
+        { "type": "beginWrite", "id": "early", "write": { "kind": "append", "fileCount": 2, "rowsPerFile": 100 } },
+        { "type": "crashWrite", "id": "early" },
+        { "type": "read" },
+        { "type": "wait", "ms": 15000 },
+        { "type": "delete", "filter": { "column": "order_id", "min": 1, "max": 100 } },
+        { "type": "beginWrite", "id": "late", "write": { "kind": "append", "fileCount": 3, "rowsPerFile": 100 } },
+        { "type": "crashWrite", "id": "late" },
+        { "type": "vacuum", "dryRun": true },
+        { "type": "vacuum" },
+        { "type": "read", "version": 2 },
+        { "type": "set", "settings": { "blockTimeTravelPastRetention": false } },
+        { "type": "read", "version": 2 },
+        { "type": "wait", "ms": 15000 },
+        { "type": "vacuum" },
+        { "type": "read", "version": 2 },
+        { "type": "read" },
+        { "type": "set", "settings": { "blockTimeTravelPastRetention": true } },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "retry",
+      "title": "The same load again, with and without an application id",
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 1, "txn": { "appId": "nightly", "version": 1 } },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 1, "txn": { "appId": "nightly", "version": 1 } },
+        { "type": "read" },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 101, "txn": { "appId": "nightly", "version": 2 } },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 1, "txn": { "appId": "nightly", "version": 1 } },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 1, "txn": { "appId": "hourly", "version": 1 } },
+        { "type": "append", "fileCount": 1, "rowsPerFile": 100, "firstOrderId": 1 },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "rewrite",
+      "title": "DELETE and UPDATE without deletion vectors",
+      "settings": { "deletionVectors": false },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 1000, "times": 4 },
+        { "type": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 1001, "max": 2000 } },
+        { "type": "update", "filter": { "column": "order_id", "min": 2500, "max": 2500 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 2991, "max": 3010 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 90001, "max": 90002 } },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "vectors",
+      "title": "DELETE and UPDATE with deletion vectors, then the clean-up",
+      "settings": { "deletionVectors": true, "optimizeMinFileSize": 1 },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 1000, "times": 5 },
+        { "type": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 6, "max": 6 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 1001, "max": 2000 } },
+        { "type": "update", "filter": { "column": "order_id", "min": 2500, "max": 2500 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 3001, "max": 3100 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 2991, "max": 3110 } },
+        { "type": "read" },
+        { "type": "optimize" },
+        { "type": "delete", "filter": { "column": "order_id", "min": 4001, "max": 4100 } },
+        { "type": "optimize" },
+        { "type": "read" },
+        { "type": "optimize", "purge": true },
+        { "type": "optimize", "purge": true },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "vector-files",
+      "title": "VACUUM and deletion vector files, with a retention of 12 seconds",
+      "settings": { "deletionVectors": true, "deletedFileRetentionMs": 12000 },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 1000, "times": 2 },
+        { "type": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+        { "type": "delete", "filter": { "column": "order_id", "min": 6, "max": 6 } },
+        { "type": "wait", "ms": 15000 },
+        { "type": "vacuum" },
+        { "type": "read" }
+      ]
+    },
+    {
+      "name": "z-order",
+      "title": "Z-order twice, then look for one customer",
+      "sizesMatter": true,
+      "settings": { "optimizeTargetFileSize": 60000 },
+      "steps": [
+        { "type": "append", "fileCount": 1, "rowsPerFile": 8000, "times": 4 },
+        { "type": "read", "filter": { "column": "customer_id", "min": 40000, "max": 40100 } },
+        { "type": "read", "filter": { "column": "order_id", "min": 8500, "max": 8600 } },
+        { "type": "optimize", "zOrderBy": ["customer_id"] },
+        { "type": "read", "filter": { "column": "customer_id", "min": 40000, "max": 40100 } },
+        { "type": "read", "filter": { "column": "order_id", "min": 8500, "max": 8600 } },
+        { "type": "optimize", "zOrderBy": ["customer_id"] },
+        { "type": "read" }
+      ]
+    }
+  ],
+  "races": {
+    "title": "Two writers start from the same version. The first one commits, then the second one tries.",
+    "base": [{ "type": "append", "fileCount": 1, "rowsPerFile": 1000, "times": 4 }],
+    "writes": {
+      "append": { "kind": "append", "fileCount": 1, "rowsPerFile": 1000 },
+      "optimize": { "kind": "optimize" },
+      "deleteOne": { "kind": "delete", "filter": { "column": "order_id", "min": 5, "max": 5 } },
+      "deleteFile": { "kind": "delete", "filter": { "column": "order_id", "min": 1, "max": 1000 } },
+      "deleteOther": { "kind": "delete", "filter": { "column": "order_id", "min": 1500, "max": 1500 } },
+      "update": { "kind": "update", "filter": { "column": "order_id", "min": 2500, "max": 2500 } },
+      "job": { "kind": "append", "fileCount": 1, "rowsPerFile": 1000, "txn": { "appId": "nightly", "version": 1 } }
+    }
+  }
+}

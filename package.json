@@ -16,6 +16,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "docs:accuracy": "node tools/write-accuracy.ts",
+    "docs:reality": "node tools/write-reality-check.ts",
     "docs:licences": "node tools/write-licences.ts"
   },
   "dependencies": {

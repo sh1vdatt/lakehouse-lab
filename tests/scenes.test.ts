@@ -149,9 +149,18 @@ describe('controls', () => {
   it('every pair of writers ends in a commit or a conflict', () => {
     const names = Object.keys(RACE_WRITES) as RaceWrite[];
     const lost = names.flatMap((first) => names.filter((second) => race(first, second).isConflict).map((second) => `${first} > ${second}`));
-    expect(lost.filter((pair) => pair.endsWith('append') || pair.startsWith('append'))).toEqual([]);
+    expect(lost.filter((pair) => pair.endsWith('append'))).toEqual([]);
+    expect(lost).toContain('append > deleteOne');
     expect(lost).toContain('deleteOne > deleteOther');
     expect(lost).toContain('optimize > optimize');
+  });
+
+  it('the status line of a race tells how it ended, not how it started', () => {
+    expect(describeEvents(tableAt(race('append', 'deleteOne').world).events)).toBe(
+      'Version 5 committed. 1 file added. Conflict (ConcurrentAppendException). Version 5 added files that this DELETE has not read. The write failed.',
+    );
+    const stillOpen = playNumber(2).runs.map(({ world }) => describeEvents(tableAt(world).events));
+    expect(stillOpen).toContain('The files are in storage, but nothing is committed yet.');
   });
 
   it('every free play tool works in a row, and is described', () => {

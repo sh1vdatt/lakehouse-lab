@@ -70,7 +70,6 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   const configuration = tableProperties(state.settings);
   return addCommit({ ...state, randomState: random.state() }, 'CREATE TABLE', 0, [
     { commitInfo: createTableInfo(action.at, configuration) },
-    { protocol: protocolFor(state.settings) },
     // The first version of a table must contain a metaData action.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#change-metadata
     {
@@ -84,12 +83,14 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
         createdTime: action.at,
       },
     },
+    { protocol: protocolFor(state.settings) },
   ]);
 }
 
 /**
  * Reader 1 and writer 2 is the protocol's own example, and needs no table features.
- * Deletion vectors need reader 3 and writer 7, with the feature in both lists.
+ * Deletion vectors need reader 3 and writer 7, with the feature in both lists. From
+ * writer 7 on, the features of writer 2 must be named too: `appendOnly` and `invariants`.
  * Fabric, Databricks and open-source Delta may choose other defaults.
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#protocol-evolution
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#table-features
@@ -100,7 +101,7 @@ function protocolFor(settings: TableSettings): Protocol {
     minReaderVersion: 3,
     minWriterVersion: 7,
     readerFeatures: ['deletionVectors'],
-    writerFeatures: ['deletionVectors'],
+    writerFeatures: ['deletionVectors', 'appendOnly', 'invariants'],
   };
 }
 
@@ -185,7 +186,7 @@ function commitOpenWrite(state: TableState, write: Omit<OpenWrite, 'id'>, at?: n
     { ...state, removedRows: { ...state.removedRows, ...write.removedRows } },
     write.operation,
     overtaken,
-    write.txn === undefined ? actions : [...actions, { txn: write.txn }],
+    actions,
   );
 }
 
@@ -313,7 +314,12 @@ function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
   };
 }
 
-/** VACUUM deletes data files only. It never touches the log. */
+/**
+ * VACUUM deletes data files only. Simplification: it writes nothing to the log here. On
+ * most storage types except S3, open-source Delta adds two commits without files,
+ * VACUUM START and VACUUM END.
+ * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/commands/VacuumCommand.scala
+ */
 function vacuum(state: TableState, action: ActionOf<'vacuum'>): ApplyResult {
   const files = filesToVacuum(state, action.at);
   const paths = files.map((file) => file.path);

@@ -8,15 +8,20 @@ export type Conflict = {
 
 /**
  * Checks a write against every commit that got in after it started. The checks and
- * their order follow open-source Delta 4.1.0 with its default isolation level,
- * WriteSerializable:
+ * their order follow open-source Delta 4.1.0:
  * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/ConflictChecker.scala
  * https://docs.delta.io/concurrency-control/
  *
- * The sample table has no partitions. For such a table Delta does not look at which rows
- * or files the winner touched: ANY file added by a commit that was not a blind append
- * makes an UPDATE or DELETE fail. The docs describe this more loosely, as "the same set
- * of files". Databricks can also resolve conflicts per row, which is not modelled.
+ * Its only isolation level is Serializable, and Fabric documents the same. The sample
+ * table has no partitions, so ANY file the winner added makes an UPDATE or DELETE fail,
+ * even if the winner was a plain append. tests/reality.test.ts compares every pair with
+ * real Delta.
+ * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/DeltaConfig.scala
+ * https://learn.microsoft.com/en-us/fabric/data-engineering/delta-lake-concurrency-control
+ *
+ * Databricks is different. Its default level, WriteSerializable, ignores plain appends,
+ * and it can also resolve conflicts per row. Neither is modelled.
+ * https://docs.databricks.com/aws/en/optimizations/isolation/isolation-levels
  */
 export function findConflict(write: OpenWrite, log: readonly Commit[]): Conflict | null {
   for (const winner of log.filter((commit) => commit.version > write.readVersion)) {
@@ -36,14 +41,10 @@ function checkAgainst(write: OpenWrite, winner: Commit): Conflict | null {
   if (!write.isBlindAppend) {
     // 1. Files the write should have read. OPTIMIZE does not change data, so Delta gives
     // it snapshot isolation and skips this check.
-    const winnerIsBlind = winner.actions.some(
-      (action) => 'commitInfo' in action && action.commitInfo.isBlindAppend === true,
-    );
-    const winnerAdds = winner.actions.some((action) => 'add' in action);
-    if (write.changesData && winnerAdds && !winnerIsBlind) {
+    if (write.changesData && winner.actions.some((action) => 'add' in action)) {
       return conflict(
         'ConcurrentAppendException',
-        `Version ${winner.version} added rewritten files that this ${write.operation} should have read.`,
+        `Version ${winner.version} added files that this ${write.operation} has not read.`,
       );
     }
 
@@ -58,7 +59,7 @@ function checkAgainst(write: OpenWrite, winner: Commit): Conflict | null {
   }
 
   // 3. Two runs of the same job.
-  const { txn } = write;
+  const txn = write.actions.find((action) => 'txn' in action)?.txn;
   if (txn && winner.actions.some((action) => 'txn' in action && action.txn.appId === txn.appId)) {
     return conflict(
       'ConcurrentTransactionException',

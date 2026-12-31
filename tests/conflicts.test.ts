@@ -36,9 +36,10 @@ describe('two writers', () => {
     ['append, append', append, append, 'commits'],
     ['append, OPTIMIZE', append, optimize, 'commits'],
     ['OPTIMIZE, append', optimize, append, 'commits'],
-    ['append, DELETE (blind append)', append, deleteBig, 'commits'],
+    // Even a plain append. Only the default level of Databricks lets these two commit.
+    ['append, DELETE', append, deleteBig, 'ConcurrentAppendException'],
+    ['append, UPDATE', append, update, 'ConcurrentAppendException'],
     ['DELETE, append', deleteBig, append, 'commits'],
-    ['append, UPDATE', append, update, 'commits'],
     ['UPDATE, append', update, append, 'commits'],
     ['DELETE, DELETE on the same file', deleteBig, deleteBig, 'ConcurrentAppendException'],
     // No partitions, so Delta does not look at which files the winner rewrote.
@@ -127,7 +128,7 @@ describe('retries', () => {
   it('keeps applications apart, and stores the id in the same commit as the data', () => {
     const { state } = table({}, batch(5), batch(5, 'other'));
     expect(query(state).rows).toBe(2_000);
-    expect(state.log[1]?.actions.map((action) => Object.keys(action)[0])).toEqual(['commitInfo', 'add', 'txn']);
+    expect(state.log[1]?.actions.map((action) => Object.keys(action)[0])).toEqual(['commitInfo', 'txn', 'add']);
   });
 
   it('fails when two runs of the same job race', () => {

@@ -428,8 +428,8 @@ const collide: Scene = {
       title: 'The pattern',
       text: [
         'An append reads nothing, so it never loses. OPTIMIZE loses only if a file it read is gone.',
-        'UPDATE and DELETE are the fragile ones. On a table without partitions, open-source Delta fails them when the winner added any rewritten file, even one they never touched.',
-        'A plain append is the exception: it does not make them fail, with the default settings.',
+        'UPDATE and DELETE are the fragile ones. On a table without partitions, open-source Delta and Fabric fail them when the winner added any file. Even a plain append of new orders is enough.',
+        'Databricks is more relaxed by default: there, a plain append does not make them fail.',
       ],
     },
     {

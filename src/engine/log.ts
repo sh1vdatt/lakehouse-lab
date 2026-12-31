@@ -64,8 +64,8 @@ function logicalFileKey(file: AddFile | RemoveFile): string {
 }
 
 /** Where the simulation stores a deletion vector file, relative to the table folder. */
-export function deletionVectorPath(vector: DeletionVector): string {
-  return `deletion_vector_${vector.pathOrInlineDv}.bin`;
+export function deletionVectorPath({ pathOrInlineDv }: Pick<DeletionVector, 'pathOrInlineDv'>): string {
+  return `deletion_vector_${pathOrInlineDv}.bin`;
 }
 
 const parsedStats = new WeakMap<AddFile, FileStats | null>();

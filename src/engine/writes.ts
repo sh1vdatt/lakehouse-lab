@@ -10,6 +10,7 @@ import {
   NUMBER_COLUMNS,
   SIMULATED_BYTES_PER_FILE,
 } from './sampleData';
+import type { NumberColumn } from './sampleData';
 import { canSkip, describeFilter } from './skipping';
 import type {
   Action,
@@ -112,8 +113,11 @@ function prepareAppend(state: TableState, input: WriteOf<'append'>, at: number):
       isBlindAppend: true,
       changesData: true,
       files: adds.map((add) => toDataFile(add, at)),
-      actions: [{ commitInfo: appendInfo(at) }, ...adds.map((add) => ({ add }))],
-      ...(txn === undefined ? {} : { txn: { ...txn, lastUpdated: at } }),
+      actions: [
+        { commitInfo: appendInfo(at) },
+        ...(txn === undefined ? [] : [{ txn: { ...txn, lastUpdated: at } }]),
+        ...adds.map((add) => ({ add })),
+      ],
       removedRows: {},
     },
     randomState: random.state(),
@@ -177,7 +181,7 @@ function prepareOptimize(state: TableState, input: WriteOf<'optimize'>, at: numb
   const adds: AddFile[] = [];
   const removedRows: Record<string, readonly Filter[]> = {};
   for (const bin of bins) {
-    const merged = mergeFiles(bin);
+    const merged = mergeFiles(bin, state.removedRows);
     const pieces = isZOrder
       ? splitByColumns(merged, zOrderBy, Math.max(1, Math.floor(sum(bin, (file) => file.size) / target)))
       : [merged];
@@ -207,8 +211,8 @@ function prepareOptimize(state: TableState, input: WriteOf<'optimize'>, at: numb
       files: adds.map((add) => toDataFile(add, at)),
       actions: [
         { commitInfo: purge ? reorgInfo(at) : optimizeInfo(at, zOrderBy) },
-        ...old.map((file) => ({ remove: toRemove(file, at, false) })),
         ...adds.map((add) => ({ add })),
+        ...old.map((file) => ({ remove: toRemove(file, at, false) })),
       ],
       removedRows,
     },
@@ -245,14 +249,15 @@ function packBins(files: readonly AddFile[], target: number): AddFile[][] {
 
 type Merged = { readonly dataBytes: number; readonly stats: FileStats };
 
-/** Simplification: deleted rows free up their share of the bytes, and bounds stay as they were. */
-function mergeFiles(files: readonly AddFile[]): Merged {
+/** Simplification: deleted rows free up their share of the bytes. */
+function mergeFiles(files: readonly AddFile[], removedRows: TableState['removedRows']): Merged {
   const minValues: Record<string, string | number> = {};
   const maxValues: Record<string, string | number> = {};
   const nullCount: Record<string, number> = {};
   for (const file of files) {
-    const stats = statsOf(file);
-    if (stats === null) continue;
+    const original = statsOf(file);
+    if (original === null) continue;
+    const stats = trimBounds(original, removedRows[file.path] ?? []);
     for (const [column, value] of Object.entries(stats.minValues)) {
       const known = minValues[column];
       if (known === undefined || value < known) minValues[column] = value;
@@ -331,7 +336,7 @@ function largestDivisorUpToRoot(value: number): number {
 }
 
 /** Invented. Real vectors are compressed bitmaps, so the size depends on the rows. */
-export const SIMULATED_DELETION_VECTOR_BYTES = 1_000;
+const SIMULATED_DELETION_VECTOR_BYTES = 1_000;
 
 /**
  * Without deletion vectors, every file that holds a matching row is rewritten. With them,
@@ -340,6 +345,10 @@ export const SIMULATED_DELETION_VECTOR_BYTES = 1_000;
  *
  * The same path may be removed and added in one commit if the vector ids differ.
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
+ *
+ * The vectors of one commit share a file, each at its own offset. (Real Delta starts a
+ * second file at about 2 MB of vectors, `deletionVectors.packing.targetSize`.)
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#deletion-vector-files
  */
 function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, at: number): Prepared {
   const { filter } = input;
@@ -361,6 +370,8 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
   const files: DataFile[] = [];
   const removedRows: Record<string, readonly Filter[]> = {};
   let rows = 0;
+  let vectors = 0;
+  const vectorFile = random.guid();
   const addFile = (size: number, stats: FileStats): AddFile => {
     const add = makeFile(random, { index: adds.length, size, at, stats, dataChange: true });
     adds.push(add);
@@ -379,7 +390,7 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
       const rowsAfter = operation === 'DELETE' ? kept : visibleRows(file);
       if (rowsAfter === 0) continue;
       const add = addFile(SIMULATED_BYTES_PER_FILE + dataBytes(file, rowsAfter), {
-        ...(operation === 'DELETE' ? trimBounds(stats, filter) : touchDate(stats, at)),
+        ...(operation === 'DELETE' ? trimBounds(stats, gone) : touchDate(stats, at)),
         numRecords: rowsAfter,
       });
       const known = operation === 'DELETE' ? gone : state.removedRows[file.path];
@@ -390,16 +401,12 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
     if (kept > 0) {
       const deletionVector: DeletionVector = {
         storageType: 'u',
-        pathOrInlineDv: random.guid(),
+        pathOrInlineDv: vectorFile,
+        offset: 1 + vectors * SIMULATED_DELETION_VECTOR_BYTES,
         sizeInBytes: SIMULATED_DELETION_VECTOR_BYTES,
         cardinality: (file.deletionVector?.cardinality ?? 0) + matched,
       };
-      files.push({
-        path: deletionVectorPath(deletionVector),
-        size: SIMULATED_DELETION_VECTOR_BYTES,
-        createdAt: at,
-        kind: 'deletionVector',
-      });
+      vectors += 1;
       adds.push({
         ...file,
         dataChange: true,
@@ -418,6 +425,14 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
     }
   }
   if (rows === 0) return { ok: false, event: { type: 'nothingToChange' } };
+  if (vectors > 0) {
+    files.push({
+      path: deletionVectorPath({ pathOrInlineDv: vectorFile }),
+      size: vectors * SIMULATED_DELETION_VECTOR_BYTES,
+      createdAt: at,
+      kind: 'deletionVector',
+    });
+  }
 
   const bytesWritten = sum(files, (file) => file.size);
   return {
@@ -451,10 +466,33 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
   };
 }
 
+type Range = { readonly low: number; readonly high: number };
+
+/** The ranges of a column that earlier writes took out of a file, in order and joined where they touch. */
+function goneRanges(filters: readonly Filter[], column: NumberColumn): Range[] {
+  const ranges = filters
+    .filter((filter) => filter.column === column)
+    .map((filter) => ({ low: toUnits(column, filter.min), high: toUnits(column, filter.max) }))
+    .sort((a, b) => a.low - b.low);
+  const joined: Range[] = [];
+  for (const range of ranges) {
+    const last = joined.at(-1);
+    if (last === undefined || range.low > last.high + 1) joined.push(range);
+    else joined[joined.length - 1] = { low: last.low, high: Math.max(last.high, range.high) };
+  }
+  return joined;
+}
+
+/** How many steps of a range are still in the file. */
+function stepsLeft({ low, high }: Range, gone: readonly Range[]): number {
+  const steps = (from: number, to: number) => Math.max(0, to - from + 1);
+  return steps(low, high) - sum(gone, (range) => steps(Math.max(low, range.low), Math.min(high, range.high)));
+}
+
 /**
- * INVENTED: rows are spread evenly over each file's range. Running totals are rounded,
- * not each file, so a filter for one `order_id` finds one row in the whole table even
- * after Z-order has mixed the ids over many files.
+ * INVENTED: the rows that are left are spread evenly over what is left of each file's
+ * range. Running totals are rounded, not each file, so a filter for one `order_id` finds
+ * one row in the whole table even after Z-order has mixed the ids over many files.
  */
 function countMatches(state: TableState, files: readonly AddFile[], filter: Filter) {
   let exact = 0;
@@ -463,30 +501,31 @@ function countMatches(state: TableState, files: readonly AddFile[], filter: Filt
     const stats = statsOf(file);
     const { column } = filter;
     if (stats === null || !isNumberColumn(column)) return [];
-    const alreadyGone = (state.removedRows[file.path] ?? []).some(
-      (gone) => gone.column === column && gone.min <= filter.min && gone.max >= filter.max,
-    );
-    if (alreadyGone) return [];
-    const low = toUnits(column, stats.minValues[column]);
-    const high = toUnits(column, stats.maxValues[column]);
-    const overlap =
-      Math.min(high, toUnits(column, filter.max)) - Math.max(low, toUnits(column, filter.min)) + 1;
-    exact += (stats.numRecords * Math.max(0, overlap)) / (high - low + 1);
+    const gone = goneRanges(state.removedRows[file.path] ?? [], column);
+    const whole = { low: toUnits(column, stats.minValues[column]), high: toUnits(column, stats.maxValues[column]) };
+    const wanted = {
+      low: Math.max(whole.low, toUnits(column, filter.min)),
+      high: Math.min(whole.high, toUnits(column, filter.max)),
+    };
+    exact += (visibleRows(file) * stepsLeft(wanted, gone)) / Math.max(1, stepsLeft(whole, gone));
     const matched = Math.min(visibleRows(file), Math.round(exact) - counted);
     counted = Math.round(exact);
     return [{ file, stats, matched }];
   });
 }
 
-/** After a delete that covers one end of the range, the rewritten file starts or ends later. */
-function trimBounds(stats: FileStats, filter: Filter): FileStats {
-  const { column } = filter;
-  if (!isNumberColumn(column)) return stats;
-  const low = toUnits(column, stats.minValues[column]);
-  const high = toUnits(column, stats.maxValues[column]);
-  const from = toUnits(column, filter.min);
-  const to = toUnits(column, filter.max);
-  return withBounds(stats, column, from <= low && to < high ? to + 1 : low, to >= high && from > low ? from - 1 : high);
+/** When one end of a range is gone, the rewritten file starts later or ends earlier. */
+function trimBounds(stats: FileStats, filters: readonly Filter[]): FileStats {
+  return [...new Set(filters.map((filter) => filter.column))].filter(isNumberColumn).reduce((trimmed, column) => {
+    const gone = goneRanges(filters, column);
+    const low = toUnits(column, stats.minValues[column]);
+    const high = toUnits(column, stats.maxValues[column]);
+    const atStart = gone.find((range) => range.low <= low && range.high >= low);
+    const atEnd = gone.find((range) => range.low <= high && range.high >= high);
+    const from = atStart ? atStart.high + 1 : low;
+    const to = atEnd ? atEnd.low - 1 : high;
+    return from <= to ? withBounds(trimmed, column, from, to) : trimmed;
+  }, stats);
 }
 
 function clampBounds(stats: FileStats, filter: Filter): FileStats {
@@ -500,7 +539,7 @@ function clampBounds(stats: FileStats, filter: Filter): FileStats {
   );
 }
 
-function withBounds(stats: FileStats, column: keyof typeof NUMBER_COLUMNS, low: number, high: number): FileStats {
+function withBounds(stats: FileStats, column: NumberColumn, low: number, high: number): FileStats {
   return {
     ...stats,
     minValues: { ...stats.minValues, [column]: fromUnits(column, low) },
@@ -519,11 +558,11 @@ function touchDate(stats: FileStats, at: number, everyRow = false): FileStats {
 }
 
 /** Whole steps of the column, so 12.34 becomes 1234 and the sums stay exact. */
-function toUnits(column: keyof typeof NUMBER_COLUMNS, value: string | number | undefined): number {
+function toUnits(column: NumberColumn, value: string | number | undefined): number {
   return Math.round(Number(value ?? 0) / NUMBER_COLUMNS[column]);
 }
 
-function fromUnits(column: keyof typeof NUMBER_COLUMNS, units: number): number {
+function fromUnits(column: NumberColumn, units: number): number {
   return column === 'amount' ? units / 100 : units;
 }
 

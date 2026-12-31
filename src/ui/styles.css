@@ -134,6 +134,11 @@ button:disabled {
   text-decoration: underline;
 }
 
+.large {
+  padding: 0.75rem 1.5rem;
+  font-size: 1.125rem;
+}
+
 input[type='range'] {
   width: 100%;
   min-height: 32px;
@@ -200,6 +205,14 @@ legend {
   padding: 1rem;
 }
 
+.narrow {
+  max-width: 48rem;
+}
+
+.lead {
+  font-size: 1.125rem;
+}
+
 footer {
   display: flex;
   flex-wrap: wrap;
@@ -208,6 +221,35 @@ footer {
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.875rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cards a {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.cards a:hover {
+  border-color: var(--text);
+}
+
+.cards span {
+  color: var(--muted);
 }
 
 /* Scene */
@@ -515,6 +557,12 @@ footer {
   border-style: dotted;
 }
 
+.block.writing {
+  border-color: var(--text);
+  border-style: dashed;
+  background: none;
+}
+
 .block.orphan {
   border-color: var(--orphan);
 }
@@ -718,6 +766,63 @@ td {
 
 .explain {
   font-size: 0.875rem;
+}
+
+/* Parquet file */
+.parquet-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+}
+
+.parquet-controls label {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: center;
+  min-height: 36px;
+  margin-right: 0.875rem;
+}
+
+.parquet-file {
+  display: grid;
+  gap: 3px;
+  max-width: 44rem;
+  padding: 0.75rem;
+  border: 2px solid var(--control);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 0.75rem;
+}
+
+.parquet-row {
+  display: grid;
+  grid-template-columns: 4.5rem repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+}
+
+.parquet-row.head {
+  color: var(--muted);
+}
+
+.chunk {
+  min-height: 1.25rem;
+  padding: 0 0.375rem;
+  border: 1px dashed var(--removed);
+  border-radius: 3px;
+}
+
+.chunk.read {
+  border: 1px solid var(--active);
+  background: var(--active);
+  color: var(--ink);
+}
+
+.parquet-footer {
+  padding: 0.25rem 0.5rem;
+  border-radius: 3px;
+  background: var(--query);
+  color: var(--ink);
 }
 
 @media (min-width: 48rem) {

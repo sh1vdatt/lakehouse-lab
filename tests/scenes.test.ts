@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { planParquetRead, sampleParquetFile } from '../src/engine/parquet';
 import { tableWithLoads } from '../src/scenes/controls';
 import { describeEvents } from '../src/scenes/describe';
 import { isStepDone, reduceScene, startScene } from '../src/scenes/runner';
@@ -63,6 +64,12 @@ describe('every scene', () => {
 });
 
 describe('what the scenes claim', () => {
+  it('scene 2: the reader sees nothing new until the commit', () => {
+    const { runs } = playNumber(2);
+    expect(tableAt(runs[1]?.world ?? { tables: [] }).read?.rows).toBe(500_000);
+    expect(tableAt(runs[3]?.world ?? { tables: [] }).read?.rows).toBe(1_000_000);
+  });
+
   it('scene 3: 260 ms against 5,221 ms, 20 times slower', () => {
     expect(playNumber(3).text[2]).toContain('260 ms against 5,221 ms: 20 times slower');
   });
@@ -81,6 +88,16 @@ describe('what the scenes claim', () => {
     expect(tableAt(runs[1]?.world ?? { tables: [] }).state.vacuumed).toHaveLength(0);
     expect(text[2]).toContain('20.0 MB');
     expect(tableAt(runs[3]?.world ?? { tables: [] }).error).toContain('50 are gone');
+  });
+
+  it('scene 1: more row groups help a search and hurt a full read', () => {
+    const [few, many] = [sampleParquetFile(5), sampleParquetFile(50)];
+    const one = { min: 420_000, max: 420_000 };
+    const columns = ['order_id', 'order_date', 'amount'] as const;
+    expect(planParquetRead(many, columns, one).ms).toBeLessThan(planParquetRead(few, columns, one).ms);
+    expect(planParquetRead(many, columns, null).ms).toBeGreaterThan(planParquetRead(few, columns, null).ms);
+    expect(planParquetRead(many, ['amount'], one)).toMatchObject({ rowGroupsRead: 1 });
+    expect(planParquetRead(many, ['amount'], one).chunks.size).toBe(2);
   });
 });
 

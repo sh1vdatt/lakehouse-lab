@@ -2,7 +2,7 @@ import type { FileFact } from '../engine/inspect';
 
 const DAY_MS = 86_400_000;
 
-export type FileKind = 'active' | 'removed' | 'later' | 'orphan' | 'gone' | 'missing';
+export type FileKind = 'active' | 'removed' | 'later' | 'writing' | 'orphan' | 'gone' | 'missing';
 
 /** `gone` was deleted by VACUUM. `missing` too, but this version still needs it. */
 export function kindOf(file: FileFact): FileKind {
@@ -14,6 +14,7 @@ export const KIND_LABELS: Record<FileKind, string> = {
   active: 'Active',
   removed: 'Removed',
   later: 'Later',
+  writing: 'No commit',
   orphan: 'Orphan',
   gone: 'Deleted',
   missing: 'Missing',
@@ -27,6 +28,8 @@ export function explainKind(file: FileFact, now: number): string {
       return `This version does not use it. ${vacuumText(file, now)}`;
     case 'later':
       return 'A newer version added it. This version does not know it.';
+    case 'writing':
+      return 'A write is still running. Nobody can see this file before the commit.';
     case 'orphan':
       return `No commit ever mentioned it. Readers never see it. ${vacuumText(file, now)}`;
     case 'gone':

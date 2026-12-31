@@ -30,6 +30,8 @@ function describe(event: EngineEvent, commits: number): string[] {
       return [
         `VACUUM ${event.dryRun ? 'would delete' : 'deleted'} ${formatCount(event.paths.length, 'file')} (${formatBytes(event.bytes)}).`,
       ];
+    case 'writeStarted':
+      return ['The files are in storage, but nothing is committed yet.'];
     case 'error':
       return [event.message];
     // The commit or the query line already covers these.

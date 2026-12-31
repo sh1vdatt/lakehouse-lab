@@ -77,6 +77,7 @@ export function makeKit() {
       litRoof: new MeshStandardMaterial({ color: '#a8743a', emissive: COLORS.active, emissiveIntensity: 0.18 }),
       dark: new MeshStandardMaterial({ map: windows('#66758a', '#1b2635') }),
       darkRoof: new MeshStandardMaterial({ color: '#8795a8' }),
+      unfinished: new MeshStandardMaterial({ color: '#8b98a9', wireframe: true }),
       scaffold: new MeshStandardMaterial({ map: stripes(), emissive: COLORS.orphan, emissiveIntensity: 0.12 }),
       empty: new MeshBasicMaterial({ color: COLORS.removed }),
       selected: new MeshBasicMaterial({ color: '#ffffff' }),

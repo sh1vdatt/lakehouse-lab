@@ -5,7 +5,7 @@ import type { DataFile, TableState } from './types';
  * The files VACUUM would delete now. Two different clocks decide:
  * - A removed file: the time in `deletionTimestamp`, not the time it was written.
  * - A file the log never mentions: only the time it was written, because nothing else
- *   is known about it.
+ *   is known about it. That includes files of a write that is still running.
  * Both must be strictly older than the retention period.
  * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/commands/VacuumCommand.scala
  * https://docs.delta.io/delta-utility/#remove-files-no-longer-referenced-by-a-delta-table

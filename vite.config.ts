@@ -8,6 +8,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     include: ['tests/**/*.test.ts'],
+    // Without this, Vitest replaces CSS with an empty file, and the contrast test needs the colours.
+    css: true,
     environment: 'node',
   },
 });

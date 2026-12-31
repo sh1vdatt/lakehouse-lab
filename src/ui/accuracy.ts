@@ -1,0 +1,50 @@
+// What is real, what is simplified and what is invented. The app shows this page, and
+// `npm run docs:accuracy` writes the same text to docs/ACCURACY.md.
+
+export type AccuracySection = { readonly title: string; readonly intro: string; readonly items: readonly string[] };
+
+export const ACCURACY: readonly AccuracySection[] = [
+  {
+    title: 'Real',
+    intro: 'These rules follow the Delta protocol, the public documentation or the source code of open-source Delta 4.1.0. Each has a link in the code and a test.',
+    items: [
+      'Commits: file names, JSON actions, and working out a version by replaying the log.',
+      'Files from one write become visible together, at the commit.',
+      'Checkpoints: open-source Delta writes one every 10 commits by default, never at version 0. Readers start at the newest usable one.',
+      'Skipping files with the lowest and highest value of each column.',
+      'OPTIMIZE: which files it picks (under 1 GB), how it groups them, and that a second run does nothing.',
+      'VACUUM: a removed file waits from the moment it was removed. An orphan waits from the moment it was written. The default is 7 days.',
+      'Time travel needs both the log and the data files. Newer engines also refuse versions older than the retention period. That is a switch in free play.',
+    ],
+  },
+  {
+    title: 'Simplified',
+    intro: 'True in direction, but real engines do more.',
+    items: [
+      'A query reads whole files, with one worker and no cache. Only scene 1 looks inside a file.',
+      'The sample table has no partitions.',
+      'Every platform shares one engine here, with the defaults of open-source Delta. Fabric Runtime 2.0 and Databricks pick the OPTIMIZE target from the table size.',
+      'VACUUM writes nothing to the log here. Open-source Delta can log its start and end, depending on a setting and the storage type.',
+      'VACUUM has no RETAIN option here. Delta 4.1 ignores it unless it is 0, and uses the table property instead.',
+      'Old log files are never cleaned up here. Real tables delete them after 30 days by default.',
+    ],
+  },
+  {
+    title: 'Invented',
+    intro: 'These numbers only show direction and rough size. They are labelled "simulated" in the app.',
+    items: [
+      'All query times: 20 ms for a checkpoint, 5 ms for a commit, 50 ms to open a file, 100 MB per second to read.',
+      'The orders table, its values, and the file sizes: 20 bytes a row plus 1,000 bytes a file.',
+      'The Parquet file in scene 1 and its times.',
+    ],
+  },
+  {
+    title: 'Not confirmed yet',
+    intro: 'We could not check these.',
+    items: [
+      'The engine has not been compared with a real Delta table.',
+      'How Spark writes an empty table description in the log.',
+      'Whether Fabric Runtime 2.0 also blocks versions older than the retention period. It uses Delta 4.2, so it probably does.',
+    ],
+  },
+];

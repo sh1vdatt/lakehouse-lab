@@ -10,19 +10,20 @@ import type {
   EngineEvent,
   ErrorCode,
   FileStats,
-  LogAction,
+  OpenWrite,
   TableState,
+  WriteInput,
 } from './types';
 
 // The first half of every write: work out the new files and log actions. Nothing here
 // is visible to readers until the commit.
 
-type WriteAction = Extract<Action, { type: 'append' | 'optimize' }>;
+type WriteOf<K extends WriteInput['kind']> = Extract<WriteInput, { kind: K }>;
 
 export type Prepared =
   | {
       readonly ok: true;
-      readonly write: { readonly operation: string; readonly files: readonly DataFile[]; readonly actions: readonly LogAction[] };
+      readonly write: Omit<OpenWrite, 'id'>;
       readonly randomState: number;
       readonly nextOrderId: number;
       /** What to report once the write commits. */
@@ -36,12 +37,17 @@ const failure = (code: ErrorCode, message: string): Prepared => ({
   event: { type: 'error', code, message },
 });
 
-export function prepareWrite(state: TableState, action: WriteAction): Prepared {
-  switch (action.type) {
+export function toWriteInput(action: Extract<Action, { type: WriteInput['kind'] }>): WriteInput {
+  const { type, at: _at, ...input } = action;
+  return { kind: type, ...input } as WriteInput;
+}
+
+export function prepareWrite(state: TableState, input: WriteInput, at: number): Prepared {
+  switch (input.kind) {
     case 'append':
-      return prepareAppend(state, action);
+      return prepareAppend(state, input, at);
     case 'optimize':
-      return prepareOptimize(state, action.at);
+      return prepareOptimize(state, at);
   }
 }
 
@@ -49,8 +55,8 @@ function latestVersion(state: TableState): number {
   return state.log.at(-1)?.version ?? -1;
 }
 
-function prepareAppend(state: TableState, action: Extract<Action, { type: 'append' }>): Prepared {
-  const { at, fileCount, rowsPerFile, bytesPerRow, fullRange } = action;
+function prepareAppend(state: TableState, input: WriteOf<'append'>, at: number): Prepared {
+  const { fileCount, rowsPerFile, bytesPerRow, fullRange } = input;
   if (!isPositiveWhole(fileCount) || !isPositiveWhole(rowsPerFile)) {
     return failure(
       'INVALID_APPEND',
@@ -74,6 +80,7 @@ function prepareAppend(state: TableState, action: Extract<Action, { type: 'appen
     ok: true,
     write: {
       operation: 'WRITE',
+      readVersion: latestVersion(state),
       files: adds.map((add) => toDataFile(add, at)),
       actions: [{ commitInfo: appendInfo(at) }, ...adds.map((add) => ({ add }))],
     },
@@ -110,6 +117,7 @@ function prepareOptimize(state: TableState, at: number): Prepared {
     ok: true,
     write: {
       operation: 'OPTIMIZE',
+      readVersion: latestVersion(state),
       files: adds.map((add) => toDataFile(add, at)),
       actions: [
         { commitInfo: optimizeInfo(at) },

@@ -31,6 +31,7 @@ export const EVENT_HANDLING: Readonly<Record<EngineEvent['type'], 'animated' | '
   optimized: 'ignored',
   // Nothing in the town changes.
   nothingToOptimize: 'ignored',
+  writeStarted: 'ignored',
   error: 'ignored',
 };
 

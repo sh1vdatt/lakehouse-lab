@@ -71,6 +71,8 @@ describe('town layout', () => {
     expect(looks(optimized.state)).toEqual(new Set(['dark', 'lit']));
     expect(looks(vacuumed.state)).toEqual(new Set(['empty', 'lit']));
     expect(looks(small.state, 0)).toEqual(new Set(['dark']));
+    const begun = runFrom(small.state, small.now, { type: 'beginWrite', id: 'a', write: { kind: 'append', fileCount: 1, rowsPerFile: 5 } });
+    expect(looks(begun.state)).toEqual(new Set(['lit', 'unfinished']));
     const orphan = { path: 'part-orphan.parquet', size: 999, createdAt: small.now };
     expect(looks({ ...small.state, disk: [...small.state.disk, orphan] })).toEqual(new Set(['lit', 'scaffold']));
   });
@@ -86,7 +88,8 @@ describe('choreography', () => {
   const [path] = optimized.state.disk.slice(-1).map((file) => file.path);
 
   it('lists every event as animated or ignored, and handles the animated ones', () => {
-    const all = [...small.events, ...optimized.events, ...vacuumed.events, ...runFrom(small.state, 0, { type: 'read' }).events];
+    const begun = runFrom(small.state, small.now, { type: 'beginWrite', id: 'a', write: { kind: 'append', fileCount: 1, rowsPerFile: 1 } });
+    const all = [...small.events, ...optimized.events, ...vacuumed.events, ...begun.events, ...runFrom(small.state, 0, { type: 'read' }).events];
     for (const event of all) {
       const steps = choreograph([event]).steps.length;
       expect(steps > 0).toBe(EVENT_HANDLING[event.type] === 'animated');

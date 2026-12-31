@@ -9,9 +9,10 @@ import type { AddFile, FileStats, TableState } from './types';
  * - removed: a commit up to this version removed it. It stays in storage until VACUUM.
  *   https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
  * - later: a newer version adds it, so this version does not know it.
+ * - writing: a write that has not committed yet put it there.
  * - orphan: the log never mentions the file, for example after a crash before the commit.
  */
-export type FileState = 'active' | 'removed' | 'later' | 'orphan';
+export type FileState = 'active' | 'removed' | 'later' | 'writing' | 'orphan';
 
 export type FileFact = {
   readonly path: string;
@@ -43,7 +44,7 @@ export type StorageTotals = {
   readonly files: number;
   readonly bytes: number;
   readonly activeBytes: number;
-  /** Removed files and orphans. */
+  /** Removed files, orphans and files of unfinished writes. */
   readonly otherBytes: number;
 };
 
@@ -81,6 +82,7 @@ function listFiles(state: TableState, version: number): FileFact[] {
       }
     }
   }
+  const writing = new Set(state.openWrites.flatMap((write) => write.files.map((file) => file.path)));
 
   const describe = (file: TableState['disk'][number], isGone: boolean): FileFact => {
     const { path, size, createdAt } = file;
@@ -90,7 +92,9 @@ function listFiles(state: TableState, version: number): FileFact[] {
         ? 'removed'
         : later.has(path)
           ? 'later'
-          : 'orphan';
+          : writing.has(path)
+            ? 'writing'
+            : 'orphan';
     const add = active.get(path) ?? adds.get(path);
     const stats = add === undefined ? null : statsOf(add);
     const clock = fileState === 'removed' ? removedAt.get(path) : fileState === 'orphan' ? createdAt : undefined;

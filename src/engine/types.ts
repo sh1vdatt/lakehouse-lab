@@ -112,6 +112,16 @@ export type TableSettings = {
   readonly blockTimeTravelPastRetention: boolean;
 };
 
+/** A write that has put its files in storage but has not committed yet. */
+export type OpenWrite = {
+  readonly id: string;
+  readonly operation: string;
+  /** The latest version when the write began. */
+  readonly readVersion: number;
+  readonly files: readonly DataFile[];
+  readonly actions: readonly LogAction[];
+};
+
 export type TableState = {
   /** Starts as the seed and moves on with every random draw. */
   readonly randomState: number;
@@ -123,6 +133,7 @@ export type TableState = {
   readonly log: readonly Commit[];
   /** Versions that have a checkpoint, oldest first. */
   readonly checkpoints: readonly number[];
+  readonly openWrites: readonly OpenWrite[];
   /** The next `order_id` an append will use. */
   readonly nextOrderId: number;
 };
@@ -136,6 +147,10 @@ export type AppendInput = {
   readonly fullRange?: boolean;
 };
 
+export type WriteInput =
+  | ({ readonly kind: 'append' } & AppendInput)
+  | { readonly kind: 'optimize' };
+
 type Timed = {
   /** The time of the action, in milliseconds since the Unix epoch. */
   readonly at: number;
@@ -146,7 +161,14 @@ export type Action =
   | ({ readonly type: 'append' } & AppendInput & Timed)
   | ({ readonly type: 'optimize' } & Timed)
   | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed)
-  | ({ readonly type: 'vacuum'; readonly dryRun?: boolean } & Timed);
+  | ({ readonly type: 'vacuum'; readonly dryRun?: boolean } & Timed)
+  /**
+   * Puts the files in storage, but does not commit. Appends only: they read nothing, so
+   * no other commit can get in their way. Other writes would need a conflict check.
+   * https://docs.delta.io/concurrency-control/
+   */
+  | ({ readonly type: 'beginWrite'; readonly id: string; readonly write: Extract<WriteInput, { kind: 'append' }> } & Timed)
+  | ({ readonly type: 'commitWrite'; readonly id: string } & Timed);
 
 export type ErrorCode =
   | 'TABLE_EXISTS'
@@ -154,7 +176,9 @@ export type ErrorCode =
   | 'VERSION_NOT_FOUND'
   | 'INVALID_APPEND'
   | 'FILES_MISSING'
-  | 'BEYOND_RETENTION';
+  | 'BEYOND_RETENTION'
+  | 'WRITE_EXISTS'
+  | 'WRITE_NOT_FOUND';
 
 /** Simulated milliseconds. */
 export type QueryCost = {
@@ -208,6 +232,7 @@ export type EngineEvent =
       readonly paths: readonly string[];
       readonly bytes: number;
     }
+  | { readonly type: 'writeStarted'; readonly id: string; readonly readVersion: number }
   | { readonly type: 'error'; readonly code: ErrorCode; readonly message: string };
 
 export type ApplyResult = {

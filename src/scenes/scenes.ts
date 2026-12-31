@@ -15,6 +15,115 @@ const only = (change: (table: TableWorld) => TableWorld) => (world: World) => ma
 const slowTable = () => loadMany(newTable('orders', 'orders'), 100, TOTAL_ROWS / 100);
 const optimizedTable = () => act(slowTable(), { type: 'optimize' });
 
+const parquet: Scene = {
+  number: 1,
+  title: 'Inside a Parquet file',
+  summary: 'Row groups, columns and a footer. See which parts a query must read.',
+  tradeOff: 'More row groups let a query skip more, but each one adds metadata and more separate reads.',
+  start: () => ({ tables: [act(newTable('orders', 'orders'), load(TOTAL_ROWS))] }),
+  steps: [
+    {
+      title: 'A table is made of files like this one',
+      text: [
+        'Delta stores data in Parquet files. Rows are cut into row groups, going down. Each row group holds one chunk per column, going across.',
+        'The footer at the end says where every chunk is. It can also hold the lowest and highest value in each chunk.',
+      ],
+      control: 'parquet',
+    },
+    {
+      title: 'Read less',
+      text: [
+        'Pick fewer columns, or search for one order. Lit parts must be read. Dark parts are never touched.',
+        'The reader opens the footer first, and uses it to decide what to skip.',
+      ],
+      control: 'parquet',
+    },
+    {
+      title: 'So are more row groups always better?',
+      text: ['You search for one order in a file of 1,000,000 rows. Then you read the whole file.'],
+      question: {
+        prompt: 'What happens if you cut the file into 50 row groups instead of 5?',
+        options: ['Both queries get faster', 'The search gets faster, the full read gets slower', 'Nothing changes'],
+        answer: 1,
+        why: 'The search skips more rows. The full read now makes many more small reads, and the footer is bigger.',
+      },
+      control: 'parquet',
+    },
+    {
+      title: 'The same idea, one level up',
+      text: [
+        'Delta keeps the lowest and highest value of whole files in its log. So it can skip a file without opening it.',
+        'From here on, the lab treats a file as one block: it is either read in full or skipped. Real engines also skip inside files, as you just saw.',
+      ],
+    },
+  ],
+};
+
+const firstWrite: Scene = {
+  number: 2,
+  title: 'Your first write',
+  summary: 'Files arrive first. Nobody sees them until the commit.',
+  tradeOff: 'A commit for every tiny batch gives fresh data, but leaves many small files. That is scene 3.',
+  start: () => ({ tables: [act(newTable('orders', 'orders'), load(500_000))] }),
+  steps: [
+    {
+      title: 'A job starts writing',
+      text: ['The table has one file with 500,000 rows. A job now adds 500,000 more rows, in 4 files.'],
+      action: {
+        label: 'Write the files',
+        run: only((table) =>
+          act(table, {
+            type: 'beginWrite',
+            id: 'job',
+            write: { kind: 'append', fileCount: 4, rowsPerFile: 125_000, bytesPerRow: 20, fullRange: true },
+          }),
+        ),
+        result: () => ['Four new files are in storage. They are not lit, because no table version uses them.'],
+      },
+    },
+    {
+      title: 'Someone runs a query now',
+      text: ['The new files are complete and in the right folder.'],
+      question: {
+        prompt: 'How many rows does the reader see?',
+        options: ['500,000', '1,000,000', 'An error, because a write is running'],
+        answer: 0,
+        why: 'A reader asks the log which files belong to the table. The log does not mention the new files yet.',
+      },
+      action: {
+        label: 'Run query',
+        run: only(runQuery),
+        result: (world) => [`The reader saw ${formatRows(tableAt(world).read?.rows ?? 0)}.`],
+      },
+    },
+    {
+      title: 'Commit',
+      text: ['The job now adds one small JSON file to the log. That single file is the whole commit.'],
+      action: {
+        label: 'Commit',
+        run: only((table) => act(table, { type: 'commitWrite', id: 'job' })),
+        result: () => ['All four files became part of the table at the same moment. A reader sees all of them or none.'],
+      },
+    },
+    {
+      title: 'Query again',
+      text: ['Same table, one version later.'],
+      action: {
+        label: 'Run query',
+        run: only(runQuery),
+        result: (world) => [`Now the reader saw ${formatRows(tableAt(world).read?.rows ?? 0)}.`],
+      },
+    },
+    {
+      title: 'The catch',
+      text: [
+        'Commits are cheap, so it is tempting to commit every minute. Readers then always have fresh data.',
+        'But every commit adds at least one new file. The next scene shows what that does to a query.',
+      ],
+    },
+  ],
+};
+
 const smallFiles: Scene = {
   number: 3,
   title: 'Death by small files',
@@ -215,7 +324,7 @@ const vacuum: Scene = {
   ],
 };
 
-export const SCENES: readonly [Scene, ...Scene[]] = [smallFiles, optimize, vacuum];
+export const SCENES: readonly Scene[] = [parquet, firstWrite, smallFiles, optimize, vacuum];
 
 export function findScene(number: number): Scene | undefined {
   return SCENES.find((scene) => scene.number === number);

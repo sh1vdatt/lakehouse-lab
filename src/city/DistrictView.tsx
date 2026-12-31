@@ -33,7 +33,7 @@ export type DistrictProps = {
 const MAX_CRANES = 12;
 const NO_PLAN: Plan = { steps: [], duration: 0 };
 
-type Layer = 'lit' | 'litRoof' | 'dark' | 'darkRoof' | 'scaffold' | 'empty' | 'opened' | 'posts' | 'broken' | 'pavilions' | 'pavilionRoofs' | 'masts' | 'arms';
+type Layer = 'lit' | 'litRoof' | 'dark' | 'darkRoof' | 'unfinished' | 'scaffold' | 'empty' | 'opened' | 'posts' | 'broken' | 'pavilions' | 'pavilionRoofs' | 'masts' | 'arms';
 
 /** Scratch object for building matrices. */
 const spot = new Object3D();
@@ -202,6 +202,7 @@ export function DistrictView(props: DistrictProps) {
       {layer('litRoof', geometry.roof, material.litRoof, buildings, pickFile)}
       {layer('dark', geometry.box, material.dark, buildings, pickFile)}
       {layer('darkRoof', geometry.box, material.darkRoof, buildings, pickFile)}
+      {layer('unfinished', geometry.box, material.unfinished, buildings, pickFile)}
       {layer('scaffold', geometry.box, material.scaffold, buildings, pickFile)}
       {layer('empty', geometry.frame, material.empty, buildings, pickFile)}
       {layer('opened', geometry.dot, material.query, buildings)}

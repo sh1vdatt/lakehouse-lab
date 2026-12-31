@@ -12,11 +12,12 @@ import type {
   EngineEvent,
   ErrorCode,
   LogAction,
+  OpenWrite,
   TableSettings,
   TableState,
 } from './types';
 import { filesToVacuum } from './vacuum';
-import { logWork, prepareWrite, sum } from './writes';
+import { logWork, prepareWrite, sum, toWriteInput } from './writes';
 
 type ActionOf<T extends Action['type']> = Extract<Action, { type: T }>;
 
@@ -28,6 +29,7 @@ export function createInitialState(seed: number, settings: Partial<TableSettings
     vacuumed: [],
     log: [],
     checkpoints: [],
+    openWrites: [],
     nextOrderId: 1,
   };
 }
@@ -46,6 +48,10 @@ export function apply(state: TableState, action: Action): ApplyResult {
       return read(state, action);
     case 'vacuum':
       return vacuum(state, action);
+    case 'beginWrite':
+      return beginWrite(state, action);
+    case 'commitWrite':
+      return commitWrite(state, action);
   }
 }
 
@@ -79,7 +85,7 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
 
 /** An ordinary write: the files reach storage, then one commit makes them visible. */
 function writeAndCommit(state: TableState, action: ActionOf<'append' | 'optimize'>): ApplyResult {
-  const prepared = prepareWrite(state, action);
+  const prepared = prepareWrite(state, toWriteInput(action), action.at);
   if (!prepared.ok) return { state, events: [prepared.event] };
   const { write, randomState, nextOrderId, summary } = prepared;
   const withFiles: TableState = {
@@ -91,8 +97,42 @@ function writeAndCommit(state: TableState, action: ActionOf<'append' | 'optimize
   // The commit file is the unit of atomicity, so readers see all of the files or none.
   // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries
   const result = addCommit(withFiles, write.operation, write.actions);
-  const written = write.files.map((file): EngineEvent => ({ type: 'fileWritten', file }));
-  return { state: result.state, events: [...written, ...result.events, ...summary] };
+  return { state: result.state, events: [...written(write), ...result.events, ...summary] };
+}
+
+function beginWrite(state: TableState, action: ActionOf<'beginWrite'>): ApplyResult {
+  const { id } = action;
+  if (state.openWrites.some((write) => write.id === id)) {
+    return fail(state, 'WRITE_EXISTS', `A write called "${id}" is already running.`);
+  }
+  const prepared = prepareWrite(state, action.write, action.at);
+  if (!prepared.ok) return { state, events: [prepared.event] };
+  const write: OpenWrite = { id, ...prepared.write };
+  return {
+    state: {
+      ...state,
+      randomState: prepared.randomState,
+      nextOrderId: prepared.nextOrderId,
+      disk: [...state.disk, ...write.files],
+      openWrites: [...state.openWrites, write],
+    },
+    events: [{ type: 'writeStarted', id, readVersion: write.readVersion }, ...written(write)],
+  };
+}
+
+/** Makes the files of an earlier `beginWrite` visible, all at once. */
+function commitWrite(state: TableState, action: ActionOf<'commitWrite'>): ApplyResult {
+  const write = state.openWrites.find(({ id }) => id === action.id);
+  if (write === undefined) {
+    return fail(state, 'WRITE_NOT_FOUND', `No write called "${action.id}" is running.`);
+  }
+  const closed = { ...state, openWrites: state.openWrites.filter(({ id }) => id !== write.id) };
+  return addCommit(closed, write.operation, write.actions.map((entry) => stamp(entry, action.at)));
+}
+
+/** A write that committed later than it started: the log carries the commit time. */
+function stamp(action: LogAction, at: number): LogAction {
+  return 'commitInfo' in action ? { commitInfo: { ...action.commitInfo, timestamp: at } } : action;
 }
 
 /**
@@ -213,6 +253,10 @@ function vacuum(state: TableState, action: ActionOf<'vacuum'>): ApplyResult {
     },
     events: [event],
   };
+}
+
+function written(write: Pick<OpenWrite, 'files'>): EngineEvent[] {
+  return write.files.map((file) => ({ type: 'fileWritten', file }));
 }
 
 function fail(state: TableState, code: ErrorCode, message: string): ApplyResult {

@@ -116,12 +116,13 @@ function boundsOf(districts: readonly District[]): Bounds {
 }
 
 /** How a building looks. Every look differs in shape or pattern, not only in colour. */
-export type Look = 'lit' | 'dark' | 'scaffold' | 'empty';
+export type Look = 'lit' | 'dark' | 'unfinished' | 'scaffold' | 'empty';
 
 export function lookOf(plot: Plot): Look {
   const { files } = plot;
   if (files.every((file) => file.isGone)) return 'empty';
   if (files.some((file) => file.state === 'active' && !file.isGone)) return 'lit';
   if (files.some((file) => file.state === 'orphan')) return 'scaffold';
+  if (files.some((file) => file.state === 'writing')) return 'unfinished';
   return 'dark';
 }

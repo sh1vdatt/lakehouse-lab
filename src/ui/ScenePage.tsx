@@ -6,6 +6,7 @@ import type { RunnerAction, SceneRun } from '../scenes/runner';
 import { SCENES } from '../scenes/scenes';
 import type { Question, Scene } from '../scenes/types';
 import type { World } from '../scenes/world';
+import { ParquetView } from './ParquetView';
 import { Stage } from './Stage';
 
 export function ScenePage({ scene }: { scene: Scene }) {
@@ -85,7 +86,7 @@ export function ScenePage({ scene }: { scene: Scene }) {
             </button>
           </div>
         </section>
-        <Stage world={run.world} onChange={(change) => dispatch({ type: 'change', change })} />
+        {step.control === 'parquet' ? <ParquetView /> : <Stage world={run.world} onChange={(change) => dispatch({ type: 'change', change })} />}
       </div>
     </main>
   );

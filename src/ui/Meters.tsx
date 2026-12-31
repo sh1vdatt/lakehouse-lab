@@ -9,6 +9,7 @@ const PARTS = [
   { key: 'logMs', name: 'Read the log', className: 'part-log' },
   { key: 'openMs', name: 'Open files', className: 'part-open' },
   { key: 'readMs', name: 'Read data', className: 'part-read' },
+  { key: 'deletionVectorMs', name: 'Apply deletion marks', className: 'part-marks' },
 ] as const satisfies readonly { key: keyof QueryCost; name: string; className: string }[];
 
 /** `scaleMs` is shared by all bars on screen, so their lengths can be compared. */
@@ -27,7 +28,7 @@ export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; sc
           <CostBar read={read} scaleMs={scaleMs} />
           <table className="legend">
             <tbody>
-              {PARTS.map(({ key, name, className }) => (
+              {PARTS.filter(({ key }) => key !== 'deletionVectorMs' || read.cost[key] > 0).map(({ key, name, className }) => (
                 <tr key={key}>
                   <th scope="row">
                     <span className={`swatch ${className}`} aria-hidden="true" />
@@ -109,6 +110,7 @@ export function CostExplanation() {
             <li>Read the log: {COST.CHECKPOINT_READ_MS} ms for a checkpoint, plus {COST.COMMIT_READ_MS} ms for each commit after it</li>
             <li>Open files: {COST.FILE_OPEN_MS} ms for each file</li>
             <li>Read data: 1 ms for every {COST.BYTES_PER_MS.toLocaleString('en')} bytes</li>
+            <li>Apply deletion marks: {COST.DV_APPLY_MS} ms for each file that has them</li>
           </ul>
           <p>It assumes one worker, no cache, and that whole files are read. Real engines read in parallel, keep files in a cache, and skip columns and row groups.</p>
         </div>

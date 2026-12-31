@@ -22,25 +22,50 @@ export function Details({ title, onClose, children }: { title: string; onClose: 
   );
 }
 
-export function FileDetails({ file, now }: { file: FileFact; now: number }) {
+type FileProps = { file: FileFact; now: number; isImported: boolean; showValues: boolean };
+
+export function FileDetails({ file, now, isImported, showValues }: FileProps) {
   const { stats } = file;
+  const columns = stats ? Object.keys(stats.minValues).filter((column) => typeof stats.minValues[column] !== 'object') : [];
   return (
     <>
       <dl>
-        <dt>Path</dt>
-        <dd className="code">{file.path}</dd>
+        {showValues && (
+          <>
+            <dt>Path</dt>
+            <dd className="code">{file.path}</dd>
+          </>
+        )}
         <dt>State</dt>
         <dd>
-          <strong>{KIND_LABELS[kindOf(file)]}.</strong> {explainKind(file, now)}
+          <strong>{KIND_LABELS[kindOf(file)]}.</strong> {explainKind(file, now, isImported)}
         </dd>
         <dt>Size</dt>
-        <dd>{formatBytes(file.size)} (simulated)</dd>
-        <dt>Rows in file</dt>
-        <dd>{stats ? stats.numRecords.toLocaleString('en') : 'Not recorded'}</dd>
+        <dd>
+          {formatBytes(file.size)}
+          {!isImported && ' (simulated)'}
+        </dd>
+        {file.isDeletionVector ? (
+          <>
+            <dt>What it is</dt>
+            <dd>A list of rows that readers must leave out of a data file.</dd>
+          </>
+        ) : (
+          <>
+            <dt>Rows in file</dt>
+            <dd>{stats ? stats.numRecords.toLocaleString('en') : 'Not recorded'}</dd>
+          </>
+        )}
+        {file.deletedRows > 0 && (
+          <>
+            <dt>Marked deleted</dt>
+            <dd>{file.deletedRows.toLocaleString('en')}</dd>
+          </>
+        )}
       </dl>
-      {stats && (
+      {columns.length > 0 && stats && showValues && (
         <table>
-          <caption>Lowest and highest value per column, from the log (simulated)</caption>
+          <caption>Lowest and highest value per column, from the log{!isImported && ' (simulated)'}</caption>
           <thead>
             <tr>
               <th scope="col">Column</th>
@@ -49,23 +74,24 @@ export function FileDetails({ file, now }: { file: FileFact; now: number }) {
             </tr>
           </thead>
           <tbody>
-            {Object.keys(stats.minValues).map((column) => (
+            {columns.map((column) => (
               <tr key={column}>
                 <th scope="row">{column}</th>
                 <td>{stats.minValues[column]}</td>
-                <td>{stats.maxValues[column]}</td>
+                <td>{typeof stats.maxValues[column] === 'object' ? '' : stats.maxValues[column]}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {!showValues && <p className="note">Paths and values are hidden. Turn on “Show paths and values” to see them.</p>}
     </>
   );
 }
 
 const MAX_TEXT = 20_000;
 
-export function CommitDetails({ commit, text }: { commit: CommitFact; text: string }) {
+export function CommitDetails({ commit, text }: { commit: CommitFact; text: string | null }) {
   return (
     <>
       <dl>
@@ -88,10 +114,14 @@ export function CommitDetails({ commit, text }: { commit: CommitFact; text: stri
           </>
         )}
       </dl>
-      <p className="code">_delta_log/{commit.fileName}</p>
-      <pre tabIndex={0} role="region" aria-label={`JSON actions in version ${commit.version}`}>
-        {text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut short)` : text}
-      </pre>
+      {text !== null && (
+        <>
+          <p className="code">_delta_log/{commit.fileName}</p>
+          <pre tabIndex={0} role="region" aria-label={`JSON actions in version ${commit.version}`}>
+            {text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut short)` : text}
+          </pre>
+        </>
+      )}
     </>
   );
 }

@@ -47,11 +47,15 @@ export type TownLayout = { readonly districts: readonly District[]; readonly bou
 
 export type TownTable = { readonly id: string; readonly label: string; readonly facts: TableFacts };
 
-export function sideOf(bytes: number): number {
-  return Math.max(MIN_SIDE, SIDE_PER_SQRT_BYTE * Math.sqrt(bytes));
+export function sideOf(bytes: number, scale = 1): number {
+  return Math.max(MIN_SIDE, SIDE_PER_SQRT_BYTE * scale * Math.sqrt(bytes));
 }
 
-export function layoutTown(tables: readonly TownTable[]): TownLayout {
+/**
+ * `scale` shrinks or grows all buildings alike. Only an imported table uses it: its files
+ * can be any size, and it never changes, so nothing can move.
+ */
+export function layoutTown(tables: readonly TownTable[], scale = 1): TownLayout {
   const limit = Math.floor(MAX_BUILDINGS / Math.max(1, tables.length));
   const rowWidth = tables.length > 1 ? ROW_WIDTH : ROW_WIDTH_ALONE;
   const districts = tables.map((table, index): District => {
@@ -64,7 +68,7 @@ export function layoutTown(tables: readonly TownTable[]): TownLayout {
       id: table.id,
       label: table.label,
       centerX,
-      plots: placePlots(files, filesPerBuilding, left, rowWidth),
+      plots: placePlots(files, filesPerBuilding, left, rowWidth, scale),
       posts: commits.map((commit, position) => ({
         version: commit.version,
         x: centerX,
@@ -80,7 +84,7 @@ export function layoutTown(tables: readonly TownTable[]): TownLayout {
 }
 
 /** Fills rows from the shore backwards. A row is closed before the next one starts. */
-function placePlots(files: readonly FileFact[], perBuilding: number, left: number, rowWidth: number): Plot[] {
+function placePlots(files: readonly FileFact[], perBuilding: number, left: number, rowWidth: number, scale: number): Plot[] {
   const plots: Plot[] = [];
   let x = 0;
   let rowFront = 0;
@@ -89,7 +93,7 @@ function placePlots(files: readonly FileFact[], perBuilding: number, left: numbe
     const group = files.slice(index, index + perBuilding);
     const [first] = group;
     if (first === undefined) break;
-    const side = sideOf(group.reduce((total, file) => total + file.size, 0));
+    const side = sideOf(group.reduce((total, file) => total + file.size, 0), scale);
     if (x > 0 && x + side > rowWidth) {
       rowFront -= rowDepth + GAP;
       rowDepth = 0;
@@ -113,6 +117,12 @@ function boundsOf(districts: readonly District[]): Bounds {
     }
   }
   return bounds;
+}
+
+/** For an imported table: the size at which its biggest files are about 6 units wide. */
+export function scaleFor(facts: TableFacts): number {
+  const biggest = facts.files.reduce((size, file) => Math.max(size, file.size), 1);
+  return 6 / (SIDE_PER_SQRT_BYTE * Math.sqrt(biggest));
 }
 
 /** How a building looks. Every look differs in shape or pattern, not only in colour. */

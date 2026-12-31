@@ -15,6 +15,7 @@ export const ACCURACY: readonly AccuracySection[] = [
       'OPTIMIZE: which files it picks (under 1 GB), how it groups them, and that a second run does nothing.',
       'VACUUM: a removed file waits from the moment it was removed. An orphan waits from the moment it was written. The default is 7 days.',
       'Time travel needs both the log and the data files. Newer engines also refuse versions older than the retention period. That is a switch in free play.',
+      'Deletion vectors: a data file plus a vector is a new logical file, and the row count in the log stays the physical one.',
     ],
   },
   {
@@ -33,7 +34,7 @@ export const ACCURACY: readonly AccuracySection[] = [
     title: 'Invented',
     intro: 'These numbers only show direction and rough size. They are labelled "simulated" in the app.',
     items: [
-      'All query times: 20 ms for a checkpoint, 5 ms for a commit, 50 ms to open a file, 100 MB per second to read.',
+      'All query times: 20 ms for a checkpoint, 5 ms for a commit, 50 ms to open a file, 100 MB per second to read, 10 ms to apply a deletion vector.',
       'The orders table, its values, and the file sizes: 20 bytes a row plus 1,000 bytes a file.',
       'The Parquet file in scene 1 and its times.',
     ],
@@ -42,9 +43,10 @@ export const ACCURACY: readonly AccuracySection[] = [
     title: 'Not confirmed yet',
     intro: 'We could not check these.',
     items: [
-      'The engine has not been compared with a real Delta table.',
+      'The engine has not been compared with open-source Delta on Spark. The files and rows of an imported log were checked against delta-rs 1.7.0, a separate implementation.',
       'How Spark writes an empty table description in the log.',
       'Whether Fabric Runtime 2.0 also blocks versions older than the retention period. It uses Delta 4.2, so it probably does.',
+      'How much history the log of a Databricks Compatibility Mode copy holds.',
     ],
   },
 ];

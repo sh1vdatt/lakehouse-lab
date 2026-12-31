@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { findScene, SCENES } from '../scenes/scenes';
 import { ACCURACY } from './accuracy';
 import { useRoute } from './hooks';
+import { ImportPage } from './ImportPage';
 import { PlayPage } from './PlayPage';
 import { ScenePage } from './ScenePage';
 import './styles.css';
@@ -9,6 +10,7 @@ import './styles.css';
 const LINKS = [
   { href: '#/', text: 'Scenes' },
   { href: '#/play', text: 'Free play' },
+  { href: '#/open', text: 'Your table' },
 ] as const;
 
 export function App() {
@@ -61,6 +63,7 @@ function findPage(route: string): { title: string | null; page: React.ReactNode 
     if (scene) return { title: scene.title, page: <ScenePage scene={scene} /> };
   }
   if (name === 'play') return { title: 'Free play', page: <PlayPage /> };
+  if (name === 'open') return { title: 'Your table', page: <ImportPage /> };
   if (name === 'accuracy') return { title: 'How accurate is this?', page: <AccuracyPage /> };
   return { title: null, page: <HomePage /> };
 }

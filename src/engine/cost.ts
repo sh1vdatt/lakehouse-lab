@@ -13,6 +13,8 @@ export const COST = {
   FILE_OPEN_MS: 50,
   /** Read or write speed: about 100 MB per second. */
   BYTES_PER_MS: 100_000,
+  /** Apply one deletion vector. */
+  DV_APPLY_MS: 10,
 } as const;
 
 export function queryCost(input: {
@@ -20,13 +22,15 @@ export function queryCost(input: {
   commitsReplayed: number;
   filesScanned: number;
   bytesRead: number;
+  filesWithDeletionVector: number;
 }): QueryCost {
   const logMs =
     (input.usesCheckpoint ? COST.CHECKPOINT_READ_MS : 0) +
     input.commitsReplayed * COST.COMMIT_READ_MS;
   const openMs = input.filesScanned * COST.FILE_OPEN_MS;
   const readMs = input.bytesRead / COST.BYTES_PER_MS;
-  return { logMs, openMs, readMs, totalMs: logMs + openMs + readMs };
+  const deletionVectorMs = input.filesWithDeletionVector * COST.DV_APPLY_MS;
+  return { logMs, openMs, readMs, deletionVectorMs, totalMs: logMs + openMs + readMs + deletionVectorMs };
 }
 
 /** A rewrite reads its input files like a query does, then writes the new bytes. */

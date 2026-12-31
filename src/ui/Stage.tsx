@@ -27,9 +27,12 @@ type Selection = { readonly tableId: string; readonly path: string } | { readonl
 type Props = {
   world: World;
   onChange: (change: (world: World) => World) => void;
+  /** A real log: read-only, with values hidden unless `showValues` is on. */
+  isImported?: boolean;
+  showValues?: boolean;
 };
 
-export function Stage({ world, onChange }: Props) {
+export function Stage({ world, onChange, isImported = false, showValues = true }: Props) {
   const isWide = useMediaQuery('(min-width: 64rem)');
   const isSmallScreen = useMediaQuery('(max-width: 48rem)');
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
@@ -117,6 +120,7 @@ export function Stage({ world, onChange }: Props) {
                   <Town
                     tables={townTables}
                     selected={selection && 'path' in selection ? selection : null}
+                    fitScale={isImported}
                     reducedMotion={reducedMotion}
                     isSmallScreen={isSmallScreen}
                     onSelectFile={(tableId, path) => setSelection({ tableId, path })}
@@ -158,8 +162,8 @@ export function Stage({ world, onChange }: Props) {
             {statusText(table, isPair)}
           </p>
         ))}
-        {tables.length === 1 && tables[0] && <Timeline table={tables[0].table} onChange={onChange} />}
-        <SelectionDetails selection={selection} world={world} onClose={() => setSelection(null)} />
+        {tables.length === 1 && tables[0] && <Timeline table={tables[0].table} isImported={isImported} onChange={onChange} />}
+        <SelectionDetails selection={selection} world={world} isImported={isImported} showValues={showValues} onClose={() => setSelection(null)} />
       </div>
 
       <div className="stage-side">
@@ -167,9 +171,7 @@ export function Stage({ world, onChange }: Props) {
           <QueryCard key={table.id} table={table} scaleMs={scaleMs} showTitle={isPair} />
         ))}
         <CostExplanation />
-        {tables.map(({ table, facts }) => (
-          <StorageMeter key={table.id} storage={facts.storage} scaleBytes={scaleBytes} label={isPair ? table.label : null} />
-        ))}
+        {!isImported && tables.map(({ table, facts }) => <StorageMeter key={table.id} storage={facts.storage} scaleBytes={scaleBytes} label={isPair ? table.label : null} />)}
       </div>
     </div>
   );
@@ -180,10 +182,12 @@ function statusText(table: TableWorld, isPair: boolean): string {
   return isPair && text !== '' ? `${table.label}: ${text}` : text;
 }
 
-function Timeline({ table, onChange }: { table: TableWorld; onChange: Props['onChange'] }) {
-  const latest = table.state.log.at(-1)?.version ?? 0;
+function Timeline({ table, isImported, onChange }: { table: TableWorld; isImported: boolean; onChange: Props['onChange'] }) {
+  const versions = table.state.log;
+  const first = versions[0]?.version ?? 0;
+  const latest = versions.at(-1)?.version ?? 0;
   const version = table.viewVersion ?? latest;
-  if (latest === 0) return null;
+  if (latest === first) return null;
   return (
     <div className="timeline">
       <label htmlFor="version">
@@ -193,7 +197,7 @@ function Timeline({ table, onChange }: { table: TableWorld; onChange: Props['onC
       <input
         id="version"
         type="range"
-        min={0}
+        min={first}
         max={latest}
         value={version}
         onChange={(event) => {
@@ -201,12 +205,12 @@ function Timeline({ table, onChange }: { table: TableWorld; onChange: Props['onC
           onChange((world) => ({ tables: world.tables.map((entry) => viewVersion(entry, next)) }));
         }}
       />
-      <p className="note">Simulated clock: {formatDate(table.now)}</p>
+      {!isImported && <p className="note">Simulated clock: {formatDate(table.now)}</p>}
     </div>
   );
 }
 
-function SelectionDetails({ selection, world, onClose }: { selection: Selection | null; world: World; onClose: () => void }) {
+function SelectionDetails({ selection, world, isImported, showValues, onClose }: { selection: Selection | null; world: World; isImported: boolean; showValues: boolean; onClose: () => void }) {
   if (selection === null) return null;
   const table = world.tables.find(({ id }) => id === selection.tableId);
   if (!table) return null;
@@ -216,8 +220,8 @@ function SelectionDetails({ selection, world, onClose }: { selection: Selection 
     const file = facts.files[index];
     if (!file) return null;
     return (
-      <Details title={`File ${index + 1}`} onClose={onClose}>
-        <FileDetails file={file} now={table.now} />
+      <Details title={`${file.isDeletionVector ? 'Deletion vector' : 'File'} ${index + 1}`} onClose={onClose}>
+        <FileDetails file={file} now={table.now} isImported={isImported} showValues={showValues} />
       </Details>
     );
   }
@@ -226,7 +230,7 @@ function SelectionDetails({ selection, world, onClose }: { selection: Selection 
   if (!commit || !raw) return null;
   return (
     <Details title={`Version ${commit.version}`} onClose={onClose}>
-      <CommitDetails commit={commit} text={commitToText(raw)} />
+      <CommitDetails commit={commit} text={isImported ? null : commitToText(raw)} />
     </Details>
   );
 }

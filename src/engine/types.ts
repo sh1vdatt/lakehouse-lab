@@ -13,6 +13,23 @@ export type AddFile = {
   readonly dataChange: boolean;
   /** A JSON string, not an object. Parses to `FileStats`. */
   readonly stats?: string;
+  readonly deletionVector?: DeletionVector;
+};
+
+/**
+ * Marks rows of a data file as deleted without rewriting the file. Together with the
+ * path it identifies a logical file.
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#deletion-vector-descriptor-schema
+ */
+export type DeletionVector = {
+  /** 'u' means a file in the table folder, named after a UUID. */
+  readonly storageType: 'u' | 'i' | 'p';
+  /** The protocol packs the UUID as base85 text. The simulation writes it in plain form. */
+  readonly pathOrInlineDv: string;
+  readonly offset?: number;
+  readonly sizeInBytes: number;
+  /** How many rows it marks as deleted. */
+  readonly cardinality: number;
 };
 
 /** https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file */
@@ -20,6 +37,7 @@ export type RemoveFile = {
   readonly path: string;
   readonly dataChange: boolean;
   readonly deletionTimestamp?: number;
+  readonly deletionVector?: DeletionVector;
 };
 
 /**
@@ -27,6 +45,7 @@ export type RemoveFile = {
  * `numRecords` covers the whole file. The other three hold one value per column.
  */
 export type FileStats = {
+  /** Physical rows in the file, including rows that a deletion vector marks as deleted. */
   readonly numRecords: number;
   readonly minValues: Readonly<Record<string, string | number>>;
   readonly maxValues: Readonly<Record<string, string | number>>;
@@ -37,6 +56,8 @@ export type FileStats = {
 export type Protocol = {
   readonly minReaderVersion: number;
   readonly minWriterVersion: number;
+  readonly readerFeatures?: readonly string[];
+  readonly writerFeatures?: readonly string[];
 };
 
 /** https://github.com/delta-io/delta/blob/master/PROTOCOL.md#change-metadata */
@@ -88,6 +109,8 @@ export type DataFile = {
   readonly path: string;
   readonly size: number;
   readonly createdAt: number;
+  /** Missing for ordinary data files. */
+  readonly kind?: 'deletionVector';
 };
 
 export type VacuumedFile = DataFile & { readonly vacuumedAt: number };
@@ -185,6 +208,7 @@ export type QueryCost = {
   readonly logMs: number;
   readonly openMs: number;
   readonly readMs: number;
+  readonly deletionVectorMs: number;
   readonly totalMs: number;
 };
 
@@ -197,7 +221,7 @@ export type ReadCompleted = {
   readonly filesScanned: number;
   readonly filesSkipped: number;
   readonly bytesRead: number;
-  /** Rows in this table version. The filter does not change it. */
+  /** Rows in this table version, after deletion vectors. The filter does not change it. */
   readonly rows: number;
   /** The checkpoint the reader started from, or null. */
   readonly checkpointVersion: number | null;

@@ -17,6 +17,7 @@
   --cost-log: #9887ef;
   --cost-open: #e24d8b;
   --cost-read: #338ced;
+  --cost-marks: #d28e05;
   color-scheme: dark;
   color: var(--text);
   background: var(--page);
@@ -728,6 +729,10 @@ td {
   background: var(--cost-read);
 }
 
+.part-marks {
+  background: var(--cost-marks);
+}
+
 .part-active {
   background: var(--active);
 }
@@ -823,6 +828,60 @@ td {
   border-radius: 3px;
   background: var(--query);
   color: var(--ink);
+}
+
+/* Forms */
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.75rem 1rem;
+  margin: 1rem 0;
+}
+
+.form label {
+  display: block;
+}
+
+.form select,
+.form input {
+  width: 100%;
+}
+
+.drop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 1rem 0;
+  padding: 1.25rem;
+  border: 2px dashed var(--control);
+  border-radius: 8px;
+}
+
+/* The label is the visible button. The input stays reachable for the keyboard. */
+.drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.drop:has(input:focus-visible) label {
+  outline: 3px solid var(--query);
+  outline-offset: 2px;
+}
+
+.links a,
+section > p > a {
+  margin-right: 0.75rem;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.scroll table {
+  min-width: 40rem;
 }
 
 @media (min-width: 48rem) {

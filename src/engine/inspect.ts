@@ -1,4 +1,4 @@
-import { commitTime, replay, statsOf } from './log';
+import { commitTime, deletionVectorPath, replay, statsOf } from './log';
 import type { AddFile, FileStats, TableState } from './types';
 
 // Read-only facts about a table, for every view to display.
@@ -19,10 +19,13 @@ export type FileFact = {
   readonly size: number;
   readonly createdAt: number;
   readonly state: FileState;
+  readonly isDeletionVector: boolean;
   /** VACUUM deleted it. An active file that is gone makes this version unreadable. */
   readonly isGone: boolean;
   /** For a removed or orphan file: the first moment VACUUM may delete it. */
   readonly vacuumAfter?: number;
+  /** Rows its deletion vector marks as deleted, in this version. */
+  readonly deletedRows: number;
   /** From the log. Missing for orphans and for files added without stats. */
   readonly stats?: FileStats;
 };
@@ -66,19 +69,31 @@ export function tableFacts(state: TableState, viewedVersion?: number): TableFact
 }
 
 function listFiles(state: TableState, version: number): FileFact[] {
-  const active = new Map(replay(state.log, version).map((file) => [file.path, file]));
+  const active = new Map<string, AddFile>();
+  for (const file of replay(state.log, version)) {
+    active.set(file.path, file);
+    if (file.deletionVector) active.set(deletionVectorPath(file.deletionVector), file);
+  }
   const adds = new Map<string, AddFile>();
   const removedAt = new Map<string, number>();
   const later = new Set<string>();
   for (const commit of state.log) {
     const isLater = commit.version > version;
     for (const action of commit.actions) {
+      const change = 'add' in action ? action.add : 'remove' in action ? action.remove : null;
+      if (change === null) continue;
+      const vector = change.deletionVector ? deletionVectorPath(change.deletionVector) : null;
       if ('add' in action) {
-        const { path } = action.add;
-        if (!adds.has(path) || !isLater) adds.set(path, action.add);
-        if (isLater && !removedAt.has(path)) later.add(path);
-      } else if ('remove' in action && !isLater) {
-        removedAt.set(action.remove.path, action.remove.deletionTimestamp ?? 0);
+        if (!adds.has(change.path) || !isLater) adds.set(change.path, action.add);
+        if (isLater) {
+          for (const path of [change.path, vector]) {
+            if (path !== null && !removedAt.has(path)) later.add(path);
+          }
+        }
+      } else if (!isLater) {
+        const at = 'remove' in action ? (action.remove.deletionTimestamp ?? 0) : 0;
+        removedAt.set(change.path, at);
+        if (vector !== null) removedAt.set(vector, at);
       }
     }
   }
@@ -95,7 +110,8 @@ function listFiles(state: TableState, version: number): FileFact[] {
           : writing.has(path)
             ? 'writing'
             : 'orphan';
-    const add = active.get(path) ?? adds.get(path);
+    const isDeletionVector = file.kind === 'deletionVector';
+    const add = isDeletionVector ? undefined : (active.get(path) ?? adds.get(path));
     const stats = add === undefined ? null : statsOf(add);
     const clock = fileState === 'removed' ? removedAt.get(path) : fileState === 'orphan' ? createdAt : undefined;
     return {
@@ -103,7 +119,9 @@ function listFiles(state: TableState, version: number): FileFact[] {
       size,
       createdAt,
       state: fileState,
+      isDeletionVector,
       isGone,
+      deletedRows: isDeletionVector ? 0 : (active.get(path)?.deletionVector?.cardinality ?? 0),
       ...(clock === undefined || isGone
         ? {}
         : { vacuumAfter: clock + state.settings.deletedFileRetentionMs }),
@@ -123,7 +141,11 @@ const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Counts every file in storage, whether or not the table still uses it. */
 export function storageTotals(state: TableState): StorageTotals {
-  const used = new Set(replay(state.log, state.log.at(-1)?.version ?? -1).map((file) => file.path));
+  const used = new Set<string>();
+  for (const file of replay(state.log, state.log.at(-1)?.version ?? -1)) {
+    used.add(file.path);
+    if (file.deletionVector) used.add(deletionVectorPath(file.deletionVector));
+  }
   let bytes = 0;
   let activeBytes = 0;
   for (const file of state.disk) {
@@ -136,19 +158,25 @@ export function storageTotals(state: TableState): StorageTotals {
 function listCommits(state: TableState): CommitFact[] {
   const gone = new Set(state.vacuumed.map((file) => file.path));
   const checkpoints = new Set(state.checkpoints);
-  // Files this version needs that are gone, kept up to date commit by commit.
+  // Logical files this version needs that are gone, kept up to date commit by commit.
   const missing = new Set<string>();
 
   return state.log.map((commit) => {
     const addedPaths: string[] = [];
     const removedPaths: string[] = [];
     for (const action of commit.actions) {
-      if ('add' in action) {
-        addedPaths.push(action.add.path);
-        if (gone.has(action.add.path)) missing.add(action.add.path);
-      } else if ('remove' in action) {
+      if ('remove' in action) {
         removedPaths.push(action.remove.path);
-        missing.delete(action.remove.path);
+        if (gone.size > 0) missing.delete(missingKey(action.remove));
+      }
+    }
+    for (const action of commit.actions) {
+      if ('add' in action) {
+        const { path, deletionVector } = action.add;
+        addedPaths.push(path);
+        if (gone.has(path) || (deletionVector && gone.has(deletionVectorPath(deletionVector)))) {
+          missing.add(missingKey(action.add));
+        }
       }
     }
     const info = commit.actions.find((action) => 'commitInfo' in action)?.commitInfo;
@@ -163,4 +191,8 @@ function listCommits(state: TableState): CommitFact[] {
       missingFiles: missing.size,
     };
   });
+}
+
+function missingKey({ path, deletionVector }: Pick<AddFile, 'path' | 'deletionVector'>): string {
+  return deletionVector ? `${path}\n${deletionVectorPath(deletionVector)}` : path;
 }

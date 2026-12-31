@@ -20,11 +20,12 @@ export const KIND_LABELS: Record<FileKind, string> = {
   missing: 'Missing',
 };
 
-export function explainKind(file: FileFact, now: number): string {
+export function explainKind(file: FileFact, now: number, isImported: boolean): string {
   switch (kindOf(file)) {
     case 'active':
       return 'This version uses it.';
     case 'removed':
+      if (isImported) return 'An older version used it. It may still be on disk. The log cannot tell.';
       return `This version does not use it. ${vacuumText(file, now)}`;
     case 'later':
       return 'A newer version added it. This version does not know it.';

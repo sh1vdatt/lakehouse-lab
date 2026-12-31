@@ -30,7 +30,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: ['react', 'react-dom', 'react/*', 'three', 'three/*', '@react-three/*', '**/ui/**', '**/city/**', '**/scenes/**'] },
+        { patterns: ['react', 'react-dom', 'react/*', 'three', 'three/*', '@react-three/*', '**/ui/**', '**/city/**', '**/scenes/**', '**/import/**'] },
       ],
       'no-restricted-properties': [
         'error',

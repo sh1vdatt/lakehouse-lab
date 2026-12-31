@@ -34,8 +34,8 @@ describe('query cost', () => {
     expect(Math.ceil(costMs / saved)).toBe(2);
   });
 
-  it('adds up its own parts', () => {
-    const cost = queryCost({ usesCheckpoint: true, commitsReplayed: 3, filesScanned: 2, bytesRead: 500_000 });
-    expect(cost).toEqual({ logMs: 35, openMs: 100, readMs: 5, totalMs: 140 });
+  it('adds up its own parts, and charges for deletion vectors', () => {
+    const cost = queryCost({ usesCheckpoint: true, commitsReplayed: 3, filesScanned: 2, bytesRead: 500_000, filesWithDeletionVector: 2 });
+    expect(cost).toEqual({ logMs: 35, openMs: 100, readMs: 5, deletionVectorMs: 20, totalMs: 160 });
   });
 });

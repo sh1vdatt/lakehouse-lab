@@ -69,17 +69,19 @@ function Block({
 }) {
   const kind = kindOf(file);
   const side = blockSide(file.size);
+  const what = file.isDeletionVector ? 'Deletion vector' : 'File';
   return (
     <button
       type="button"
       className={`block ${kind}${isHighlighted ? ' highlighted' : ''}`}
       style={{ width: side, height: side }}
       aria-pressed={isSelected}
-      aria-label={`File ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated`}
+      aria-label={`${what} ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated`}
       onClick={() => onSelect(file.path)}
     >
       <span>{KIND_LABELS[kind]}</span>
-      <span>{formatBytes(file.size)}</span>
+      <span>{file.isDeletionVector ? 'Marks' : formatBytes(file.size)}</span>
+      {file.deletedRows > 0 && <strong>−{file.deletedRows.toLocaleString('en')}</strong>}
     </button>
   );
 }

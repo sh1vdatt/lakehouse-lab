@@ -1,6 +1,6 @@
 import { createTableInfo } from './commitInfo';
 import { queryCost } from './cost';
-import { commitFileName, commitTime, replay, rowsIn } from './log';
+import { commitFileName, commitTime, deletionVectorPath, replay, visibleRows } from './log';
 import { createRandom } from './random';
 import { SCHEMA_STRING } from './sampleData';
 import { DAY_MS, DEFAULT_SETTINGS, tableProperties } from './settings';
@@ -199,7 +199,14 @@ function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
   // Time travel needs the data files as well as the log.
   // https://docs.delta.io/delta-batch/#data-retention
   const onDisk = new Set(state.disk.map((file) => file.path));
-  const missing = scanned.filter((file) => !onDisk.has(file.path));
+  const missing = scanned.filter(
+    (file) =>
+      !onDisk.has(file.path) ||
+      (file.deletionVector !== undefined &&
+        // 'i' means the vector is stored in the log itself, so there is no file.
+        file.deletionVector.storageType !== 'i' &&
+        !onDisk.has(deletionVectorPath(file.deletionVector))),
+  );
   if (missing.length > 0) {
     return fail(
       state,
@@ -224,10 +231,16 @@ function read(state: TableState, action: ActionOf<'read'>): ApplyResult {
         filesScanned: scanned.length,
         filesSkipped: skipped.length,
         bytesRead,
-        rows: sum(activeFiles, rowsIn),
+        rows: sum(activeFiles, visibleRows),
         checkpointVersion,
         commitsReplayed,
-        cost: queryCost({ usesCheckpoint, commitsReplayed, filesScanned: scanned.length, bytesRead }),
+        cost: queryCost({
+          usesCheckpoint,
+          commitsReplayed,
+          filesScanned: scanned.length,
+          bytesRead,
+          filesWithDeletionVector: scanned.filter((file) => file.deletionVector).length,
+        }),
       },
     ],
   };

@@ -1,0 +1,85 @@
+{
+ "version": 8,
+ "rows": 649,
+ "files": [
+  "part-00000-174936de-e56d-46bd-bf20-974bc47c7521-c000.snappy.parquet",
+  "part-00000-a37fbae9-fb33-43d0-8621-1ef789a02f99-c000.zstd.parquet"
+ ],
+ "byVersion": {
+  "0": {
+   "rows": 100,
+   "files": [
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "1": {
+   "rows": 200,
+   "files": [
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "2": {
+   "rows": 300,
+   "files": [
+    "part-00000-4df923df-6a4a-4a1f-8539-0575c93170a1-c000.snappy.parquet",
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "3": {
+   "rows": 400,
+   "files": [
+    "part-00000-4df923df-6a4a-4a1f-8539-0575c93170a1-c000.snappy.parquet",
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-d1576021-024c-4fe6-bdee-b759357ee615-c000.snappy.parquet",
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "4": {
+   "rows": 500,
+   "files": [
+    "part-00000-4df923df-6a4a-4a1f-8539-0575c93170a1-c000.snappy.parquet",
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-cab30327-a147-4a77-ba0b-6d0115268370-c000.snappy.parquet",
+    "part-00000-d1576021-024c-4fe6-bdee-b759357ee615-c000.snappy.parquet",
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "5": {
+   "rows": 600,
+   "files": [
+    "part-00000-134acca9-67f6-4a49-a9a7-c216ee0e2d87-c000.snappy.parquet",
+    "part-00000-4df923df-6a4a-4a1f-8539-0575c93170a1-c000.snappy.parquet",
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-cab30327-a147-4a77-ba0b-6d0115268370-c000.snappy.parquet",
+    "part-00000-d1576021-024c-4fe6-bdee-b759357ee615-c000.snappy.parquet",
+    "part-00000-e4715a7e-caa9-4116-b425-fbda39feae02-c000.snappy.parquet"
+   ]
+  },
+  "6": {
+   "rows": 599,
+   "files": [
+    "part-00000-134acca9-67f6-4a49-a9a7-c216ee0e2d87-c000.snappy.parquet",
+    "part-00000-4df923df-6a4a-4a1f-8539-0575c93170a1-c000.snappy.parquet",
+    "part-00000-6efa7532-c0f3-437c-b30f-eacda8fe9206-c000.snappy.parquet",
+    "part-00000-cab30327-a147-4a77-ba0b-6d0115268370-c000.snappy.parquet",
+    "part-00000-d1576021-024c-4fe6-bdee-b759357ee615-c000.snappy.parquet",
+    "part-00000-e0c1c311-c76e-4bc5-9e56-5a26bd1509f7-c000.snappy.parquet"
+   ]
+  },
+  "7": {
+   "rows": 599,
+   "files": [
+    "part-00000-a37fbae9-fb33-43d0-8621-1ef789a02f99-c000.zstd.parquet"
+   ]
+  },
+  "8": {
+   "rows": 649,
+   "files": [
+    "part-00000-174936de-e56d-46bd-bf20-974bc47c7521-c000.snappy.parquet",
+    "part-00000-a37fbae9-fb33-43d0-8621-1ef789a02f99-c000.zstd.parquet"
+   ]
+  }
+ }
+}

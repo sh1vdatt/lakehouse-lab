@@ -6,7 +6,7 @@ import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import type { TableFacts } from '../engine/inspect';
 import type { EngineEvent } from '../engine/types';
 import { DistrictView } from './DistrictView';
-import { layoutTown } from './layout';
+import { layoutTown, scaleFor } from './layout';
 import type { Bounds } from './layout';
 import { COLORS, makeKit } from './materials';
 
@@ -22,6 +22,8 @@ export type TownTableProps = {
 type Props = {
   tables: readonly TownTableProps[];
   selected: { tableId: string; path: string } | null;
+  /** Imported tables can hold files of any size. */
+  fitScale: boolean;
   reducedMotion: boolean;
   isSmallScreen: boolean;
   onSelectFile: (tableId: string, path: string) => void;
@@ -31,7 +33,7 @@ type Props = {
 };
 
 export default function Town(props: Props) {
-  const { tables, selected, reducedMotion, isSmallScreen, onSelectFile, onSelectVersion, onLost } = props;
+  const { tables, selected, fitScale, reducedMotion, isSmallScreen, onSelectFile, onSelectVersion, onLost } = props;
   const kit = useMemo(() => makeKit(), []);
   const [playing, setPlaying] = useState<ReadonlySet<string>>(new Set());
   const [skipCount, setSkipCount] = useState(0);
@@ -40,7 +42,10 @@ export default function Town(props: Props) {
   const wrapper = useRef<HTMLDivElement>(null);
   const isMounted = useRef(false);
 
-  const layout = useMemo(() => layoutTown(tables), [tables]);
+  const layout = useMemo(() => {
+    const [first] = tables;
+    return layoutTown(tables, fitScale && first ? scaleFor(first.facts) : 1);
+  }, [tables, fitScale]);
 
   const handlePlaying = useCallback((id: string, isPlaying: boolean) => {
     setPlaying((current) => {

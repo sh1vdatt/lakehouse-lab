@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { choreograph, EVENT_HANDLING, FINAL_FRAME, frameAt, MAX_DURATION_MS } from '../src/city/choreography';
-import { layoutTown, lookOf, MAX_BUILDINGS, sideOf } from '../src/city/layout';
+import { layoutTown, lookOf, MAX_BUILDINGS, scaleFor, sideOf } from '../src/city/layout';
 import { tableFacts } from '../src/engine/inspect';
 import type { TableState } from '../src/engine/types';
 import { DAY, load, loads, runFrom, table } from './helpers';
@@ -81,6 +81,11 @@ describe('town layout', () => {
     const posts = town(vacuumed.state).districts[0]?.posts ?? [];
     expect(posts.filter((post) => post.hasCheckpoint)).toHaveLength(10);
     expect(posts.filter((post) => post.isBroken).map((post) => post.version).at(-1)).toBe(101);
+  });
+
+  it('scales an imported table so its biggest file is 6 units wide', () => {
+    const facts = tableFacts(small.state);
+    expect(sideOf(20_001_000, scaleFor(facts))).toBeCloseTo(6, 6);
   });
 });
 

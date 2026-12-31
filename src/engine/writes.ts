@@ -1,6 +1,6 @@
 import { appendInfo, optimizeInfo } from './commitInfo';
 import { queryCost, rewriteCostMs } from './cost';
-import { replay, rowsIn, statsOf } from './log';
+import { replay, statsOf, visibleRows } from './log';
 import { createRandom } from './random';
 import { makeAddFile, makeFile, SIMULATED_BYTES_PER_FILE } from './sampleData';
 import type {
@@ -179,8 +179,8 @@ function mergeFiles(files: readonly AddFile[]): Merged {
     }
   }
   return {
-    dataBytes: sum(files, (file) => file.size - SIMULATED_BYTES_PER_FILE),
-    stats: { numRecords: sum(files, rowsIn), minValues, maxValues, nullCount },
+    dataBytes: sum(files, (file) => Math.max(0, file.size - SIMULATED_BYTES_PER_FILE)),
+    stats: { numRecords: sum(files, visibleRows), minValues, maxValues, nullCount },
   };
 }
 
@@ -190,6 +190,7 @@ function costOfReading(state: TableState, files: readonly AddFile[]) {
     ...logWork(state, latestVersion(state)),
     filesScanned: files.length,
     bytesRead: sum(files, (file) => file.size),
+    filesWithDeletionVector: files.filter((file) => file.deletionVector).length,
   });
 }
 

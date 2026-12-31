@@ -31,7 +31,7 @@ describe('colours', () => {
   it.each(['active', 'query'])('dark text is readable on --%s', (back) => {
     expect(contrast(color('ink'), color(back))).toBeGreaterThanOrEqual(4.5);
   });
-  it.each(['control', 'active', 'removed', 'orphan', 'cost-log', 'cost-open', 'cost-read'])('--%s stands out from the panel (WCAG AA, 3)', (name) => {
+  it.each(['control', 'active', 'removed', 'orphan', 'cost-log', 'cost-open', 'cost-read', 'cost-marks'])('--%s stands out from the panel (WCAG AA, 3)', (name) => {
     expect(contrast(color(name), color('panel'))).toBeGreaterThanOrEqual(3);
   });
   it('the town and the page use the same colours', () => {

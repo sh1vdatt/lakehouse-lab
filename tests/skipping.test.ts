@@ -32,6 +32,8 @@ describe('data skipping', () => {
     expect(canSkip(file(10, 20, 'other'), between(50, 60))).toBe(false);
     expect(canSkip(file('10', '20'), between(50, 60))).toBe(false);
     expect(canSkip({ ...file(1, 2), stats: 'not json' }, between(50, 60))).toBe(false);
+    // Above 2^53 JavaScript may have rounded the number.
+    expect(canSkip(file(2 ** 60, 2 ** 61), between(1, 2))).toBe(false);
   });
 
   it('compares text with text', () => {

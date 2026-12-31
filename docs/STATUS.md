@@ -1,58 +1,64 @@
 # Status
 
-_Last updated: 2026-12-31 (build order step 3: Files view and Log view)_
+_Last updated: 2026-12-31 (stages 0 to 8 of the build plan)_
+
+Stages 0 to 8 of `docs/BUILD_PROMPT.md` are built and committed locally. **Nothing is pushed: the live site still shows step 1.**
+What is real, simplified or invented is listed in `src/ui/accuracy.ts` (shown in the app, and written to `docs/ACCURACY.md`).
 
 ## Done
 
-### Step 3: Files view and Log view (not committed yet)
-- Every commit now starts with `commitInfo` (`timestamp`, `operation`, `operationParameters`), in `src/engine/commitInfo.ts`. Names follow open-source Delta: `CREATE TABLE` and `WRITE`. Replay ignores it.
-- `src/engine/inspect.ts`: file states (active, removed, orphan), storage totals and commit summaries. The UI takes every table fact from here.
-- `src/ui/`: `FilesView`, `LogView`, `Controls`, `styles.css`, and `session.ts` (fixed seed, clock, button presets).
-- Both add buttons write 1,000,000 rows, as 1 file or 20, so only the file count differs.
-- The clock starts at 2026-01-01 00:00 UTC and moves 1 minute per action.
-- Block area follows bytes on a fixed scale, with a 52px minimum (44px was too small for the labels).
-- 43 tests. Lint, tests and build pass.
-- Checked in headless Chrome at 1280, 768, 375 and 320px, using the keyboard only: no sideways scrolling, no console errors.
+| Stage | What |
+|---|---|
+| 0 | Rules, spec and dependencies updated |
+| 1 | Simulated query cost, checkpoints, scene 3 |
+| 2 | OPTIMIZE, VACUUM, time slider, scenes 4 and 5 |
+| 3 | 3D harbour town, loaded only when it opens |
+| 4 | Scenes 1 and 2, MIT licence, preview image, README |
+| 5 | Opens a real `_delta_log` folder in the browser |
+| 6 | Scenes 6 and 7: crashes, retries, conflicts |
+| 7 | Scenes 8 and 9: Z-order, deletion vectors |
+| 8 | Four challenges and the advisor |
 
-### Step 2: engine
-- `apply(state, action) -> { state, events }` in `src/engine/apply.ts`, with `createTable`, `append` and `read`. Errors come back as events and leave the state unchanged.
-- `log.ts`: commit file names, commit text (one JSON action per line) and log replay, including `remove`.
-- `random.ts`: seeded generator. `sampleData.ts`: the made-up `orders` table. `types.ts`: all types.
-- Files on disk and the log are separate. Only a replay of the log says which files are active.
-- Delta rules checked against `PROTOCOL.md` on 2026-12-31, with links in the code comments. Nothing in step 2 is marked `[VERIFY]`.
-- `tests/engine.test.ts`: 27 tests. Lint, all 28 tests and the build pass.
+## Checks (2026-12-31, this Mac)
+- Lint and build pass. 243 unit tests pass.
+- 47 browser tests pass in Chromium, and the same 47 in WebKit (Safari's engine): every scene at 1280 and 375 px, scene 3 by keyboard alone, scenes 1 to 5 without WebGL, every challenge, import with no request to another server, reduced motion.
+- First load: 126 KB gzipped (limit 150). The town: 254 KB (limit 350).
+- Town: 18 draw calls in scene 3 (limit 100), no drawing while idle, 59 frames a second with software rendering.
+- Text colours pass WCAG AA contrast, with a test.
+- Imported files and rows match delta-rs 1.7.0 on a made-up table.
 
-Simplifications to remember:
-- A read counts every active file in full. No data skipping, column pruning or simulated time.
-- File sizes and stats are invented. The UI must label them "simulated".
-- A file is identified by path alone, because deletion vectors are not modelled.
-
-### Step 1: project setup
-- Moved `SPEC.md` to `docs/SPEC.md`, where CLAUDE.md expects it (content unchanged).
-- Project scaffold: React 19.3, TypeScript 6.0.3 (strict, plus `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`), Vite 8.4, Vitest 5.1.
-- Lint: ESLint 10 with typescript-eslint (strict), react-hooks and react-refresh rules.
-- Folders: `src/engine/`, `src/scenes/` (empty, kept with `.gitkeep`), `src/ui/`, `tests/`.
-- Plain page: title "Lakehouse Lab" and a one-line description (`src/ui/App.tsx`).
-- Smoke test `tests/setup.test.ts` proves Vitest runs TypeScript.
-- Node pinned to 24: `.nvmrc` and `engines` in `package.json`.
-- GitHub Pages workflow `.github/workflows/deploy.yml`: it reads `.nvmrc`, runs lint, test and build, and deploys `dist/`. Vite `base` is `/lakehouse-lab/`.
-- `.gitignore` covers `node_modules`, `dist`, `.env*` and `.DS_Store` (`.DS_Store` was never tracked).
-- README updated with a description and the dev commands.
-- Locally on Node 24.24.0: `npm run lint`, `npm test` (1/1 passed) and `npm run build` all pass. `npm install` reported 0 vulnerabilities and no peer conflicts.
-
-- Committed (`3e0bad3`) and pushed to `main`. Pages is enabled with Source "GitHub Actions".
-- Workflow run 52903612671 passed every step: npm ci, lint, test, build, upload and deploy.
-- Live at https://sh1vdatt.github.io/lakehouse-lab/ (HTTP 200, title "Lakehouse Lab", script path correct).
+## Where the plan and the Delta source disagreed
+The engine follows the source of open-source Delta 4.1.0.
+- **Conflicts:** without partitions, a losing UPDATE or DELETE fails when the winner added any file that was not a blind append, even if they touched different files. The plan said only "the same files".
+- **Z-order:** the number of output files is rounded down, not up.
+- **OPTIMIZE:** it also picks files with more than 5% deleted rows.
 
 ## Not verified
-- `[VERIFY]` in `commitInfo.ts`: the exact create table values of `isManaged` and an empty `description`, and the clustering parameter that is left out.
-- "Removed" and "Orphan" are tested in the engine, but no button creates them, so they have not been seen on screen.
-- The components have no automated tests (that needs a new dependency). No real phone, Safari, Firefox or screen reader was tried.
-- The engine has not been compared with a real Delta table (spec scene 12).
-- The protocol versions written (reader 1, writer 2) are the protocol's example. What Fabric, Databricks or open-source Delta write by default was not checked.
-- The live page still shows step 1 and has not been opened on a phone.
-- The licence is not chosen yet. `package.json` says `UNLICENSED` until we add one (the spec suggests MIT).
+- **Firefox.** The test browser does not start on this Mac ("Could not find profile folder"). The `Browser tests` workflow runs it on GitHub after a push.
+- **Real phones, and screen readers.** Phone width was tested in a desktop browser only.
+- **People.** The five-person test of scene 3 has not been done.
+- **The engine against open-source Delta on Spark** (stage 9). Not started: the plan says to ask first, and Docker is not installed here.
+- How Spark writes an empty table description (`[VERIFY]` in `commitInfo.ts`).
+- Whether Fabric Runtime 2.0 blocks versions older than the retention period.
+- How much history a Databricks Compatibility Mode log holds.
+
+## Version 1 is done when
+| Item | State |
+|---|---|
+| Scenes 1 to 5 work, on a phone too | Passes at phone width. No real phone yet |
+| With the 3D town, and without it | Yes, both |
+| Every rule used has a test | Yes, in `tests/` |
+| A stranger understands scene 3 in a minute | Not tested |
+| Four of five users explain scene 3 | Not tested |
+| Live, with a README and a licence | README and licence are ready. Not pushed |
+
+## Five-person test of scene 3
+1. Say: "This is about how data is stored. Please click through this scene and think aloud." Open `#/scene/3`.
+2. Do not explain files, loads, or what the colours mean. If they ask, say "What do you think?"
+3. After a minute, ask: "Why was the second table slower?"
+4. It passes when four of five say "too many files" in their own words.
 
 ## Next step
-1. Try step 3 on the dev server, then commit and push it.
-2. Build order step 4: scene 3 (death by small files) end to end, then show it to five people.
+1. Decide about `.gitignore`: it has an uncommitted `docs` line, so new files in `docs/` are not saved to git.
+2. Try the app, run the five-person test, then push.
+3. Decide about stage 9.

@@ -14,17 +14,22 @@ Both modes use the same engine.
 
 ## Read first
 `docs/SPEC.md` holds the scenes, the Delta rules and the roadmap. Read it before planning any feature.
+`docs/BUILD_PROMPT.md` is the build plan. Read it at the start of each stage.
 
 ## Stack
 - React, TypeScript (strict), Vite, Vitest
+- Three.js with React Three Fiber for the 3D town, loaded only when it opens. Playwright for browser tests.
 - Runs fully in the browser. No backend, login, database, paid service or tracking.
 - Hosted as a static site.
+- Imported Delta logs are read in the browser and never leave it. No live platform connections.
 
 ## Architecture
 - `src/engine/`: pure TypeScript simulation. No React, DOM, network, `Date.now()` or `Math.random()`. Time and random seed are passed in, so every run can be replayed.
 - `src/scenes/`: guided scenes, as data plus engine calls.
 - `src/ui/`: React components. They display engine state and never contain Delta rules.
-- `tests/`: engine tests.
+- `src/city/`: the 3D town. Driven only by engine state and events. Never contains Delta rules. Every scene must also work without it.
+- `src/import/`: turns a real `_delta_log` into engine state. No network.
+- `tests/`: engine, layout and import tests. `e2e/`: browser tests.
 
 One entry point: `apply(state, action) -> { state, events }`.
 
@@ -36,12 +41,12 @@ One entry point: `apply(state, action) -> { state, events }`.
 
 ## How we work
 - I'm a data engineer, strong in SQL, Power BI and Fabric, and less so in frontend. You are the architect: recommend one option, explain it in a sentence or two, then build.
-- One task per session. Restate the task, show a short plan, and wait for my OK before coding.
+- One stage of `docs/BUILD_PROMPT.md` at a time, in one continuing session. Restate the stage, show a short plan, and wait for my OK before coding. Stop at the end of each stage.
 - Ask one question at a time.
 - Make small, targeted edits. Show me raw errors, and don't loop on retries.
 - Before saying "done", run `npm run lint`, `npm test` and `npm run build`.
 - End with: what changed, what you did not verify, the next step.
-- Update `docs/STATUS.md` at the end of each session.
+- Update `docs/STATUS.md` and `docs/ACCURACY.md` at the end of each stage.
 - After each engine feature, explain it to me and ask me two interview-style questions about it. I must be able to defend this project myself.
 
 ## Never

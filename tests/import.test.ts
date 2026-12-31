@@ -103,7 +103,7 @@ describe('importing a hand-written log', () => {
 
 describe('importing a log the engine wrote', () => {
   it('gives the same files, rows and query cost in every version', async () => {
-    const { state } = table({}, ...loads(12, 1_000), { type: 'optimize' }, { type: 'delete', filter: { column: 'order_id', min: 3, max: 9 } }, load(10));
+    const { state } = table({ deletionVectors: true }, ...loads(12, 1_000), { type: 'optimize' }, { type: 'delete', filter: { column: 'order_id', min: 3, max: 9 } }, load(10));
     const files: Files = Object.fromEntries(state.log.map((commit) => [commit.fileName, commitToText(commit)]));
     files['00000000000000000010.checkpoint.parquet'] = 'not read, because the commits are complete';
     const imported = await importLog(source(files));
@@ -114,7 +114,7 @@ describe('importing a log the engine wrote', () => {
   });
 
   it('includes the bundled sample', async () => {
-    expect(query(await importLog(sampleSource())).rows).toBe(40 * 25_000 + 6 * 50_000);
+    expect(query(await importLog(sampleSource())).rows).toBe(40 * 25_000 - 5_000 + 6 * 50_000);
   });
 });
 

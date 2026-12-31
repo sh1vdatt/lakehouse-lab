@@ -17,6 +17,7 @@ export type TownTableProps = {
   readonly events: readonly EngineEvent[];
   readonly batch: number;
   readonly opened: readonly string[];
+  readonly skipped: readonly string[];
 };
 
 type Props = {
@@ -104,6 +105,7 @@ export default function Town(props: Props) {
                 events={table.events}
                 batch={table.batch}
                 opened={table.opened}
+                skipped={table.skipped}
                 version={table.facts.version}
                 selectedPath={selected?.tableId === table.id ? selected.path : null}
                 showLabel={tables.length > 1}

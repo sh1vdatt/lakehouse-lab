@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { COST } from '../engine/cost';
 import type { StorageTotals } from '../engine/inspect';
+import { describeFilter } from '../engine/skipping';
 import type { QueryCost, ReadCompleted } from '../engine/types';
-import { formatBytes, formatCount, formatMs, formatRows } from '../scenes/format';
+import { formatBytes, formatMs, formatRows } from '../scenes/format';
 import type { TableWorld } from '../scenes/world';
 
 const PARTS = [
@@ -14,7 +15,7 @@ const PARTS = [
 
 /** `scaleMs` is shared by all bars on screen, so their lengths can be compared. */
 export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; scaleMs: number; showTitle: boolean }) {
-  const { read, previousRead, isReadStale } = table;
+  const { read, previousRead, filter, isReadStale } = table;
   return (
     <section className="card" aria-label={`Query cost, ${table.label}`}>
       <h3>{showTitle ? table.label : 'Query cost'}</h3>
@@ -40,7 +41,7 @@ export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; sc
             </tbody>
           </table>
           <p className="note">
-            Version {read.version}, all rows. {formatCount(read.filesScanned, 'file')} opened, {formatBytes(read.bytesRead)} read. The table has {formatRows(read.rows)}.
+            Version {read.version}, {filter ? describeFilter(filter) : 'all rows'}. {read.filesScanned.toLocaleString('en')} opened, {read.filesSkipped.toLocaleString('en')} skipped, {formatBytes(read.bytesRead)} read. The table has {formatRows(read.rows)}.
           </p>
           {isReadStale && <p className="stale">The table has changed since this query.</p>}
           {previousRead && !isReadStale && <p className="note">Query before this one: {formatMs(previousRead.cost.totalMs)}.</p>}

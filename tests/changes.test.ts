@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { apply } from '../src/engine/apply';
+import { storageTotals, tableFacts } from '../src/engine/inspect';
 import { commitFileName, replay, statsOf } from '../src/engine/log';
 import type { AddFile, DeletionVector, LogAction } from '../src/engine/types';
-import { addsIn, event, load, loads, query, runFrom, table } from './helpers';
+import { addsIn, DAY, event, load, loads, query, runFrom, table } from './helpers';
 
 const ids = (min: number, max = min) => ({ column: 'order_id', min, max });
 
@@ -32,6 +34,11 @@ describe('DELETE by rewriting files (copy-on-write)', () => {
     expect(twice.state).toBe(once.state);
   });
 
+  it('finds one row for one id after Z-order has mixed the ids', () => {
+    const { events } = table({ optimizeTargetFileSize: 21_000 }, ...loads(16, 1_000), { type: 'optimize', zOrderBy: ['amount'] }, { type: 'delete', filter: ids(77) });
+    expect(event(events, 'rowsChanged').rows).toBe(1);
+  });
+
   it('refuses a filter it cannot use', () => {
     for (const filter of [ids(5, 1), { column: 'order_date', min: 'a', max: 'b' }, { column: 'x', min: 1, max: 2 }]) {
       expect(table({}, load(10), { type: 'delete', filter }).events.at(-1)).toMatchObject({ code: 'INVALID_FILTER' });
@@ -39,15 +46,80 @@ describe('DELETE by rewriting files (copy-on-write)', () => {
   });
 });
 
+describe('DELETE with deletion vectors', () => {
+  const base = table({ deletionVectors: true }, load(1_000_000));
+  const one = runFrom(base.state, base.now, { type: 'delete', filter: ids(500) });
+  const two = runFrom(one.state, one.now, { type: 'delete', filter: ids(501) });
+
+  it('writes a small vector, and leaves the data file in place', () => {
+    expect(event(one.events, 'rowsChanged')).toMatchObject({ rows: 1, bytesWritten: 1_000 });
+    expect(query(one.state)).toMatchObject({ rows: 999_999, filesScanned: 1, bytesRead: 20_001_000 });
+    expect(query(one.state).cost.deletionVectorMs).toBe(10);
+  });
+
+  it('removes and adds the same path in one commit, under different vector ids', () => {
+    const actions = two.state.log[3]?.actions ?? [];
+    const removed = actions.flatMap((action) => ('remove' in action ? [action.remove] : []))[0];
+    const added = actions.flatMap((action) => ('add' in action ? [action.add] : []))[0];
+    expect(removed?.path).toBe(added?.path);
+    expect(removed?.deletionVector?.pathOrInlineDv).not.toBe(added?.deletionVector?.pathOrInlineDv);
+    expect(added?.deletionVector?.cardinality).toBe(2);
+  });
+
+  it('gives each version its own row count', () => {
+    expect([1, 2, 3].map((version) => query(two.state, { version }).rows)).toEqual([1_000_000, 999_999, 999_998]);
+  });
+
+  it('keeps the physical row count and marks the bounds as wide', () => {
+    const [file] = addsIn(two.state, 3);
+    expect(file && statsOf(file)).toMatchObject({ numRecords: 1_000_000, tightBounds: false });
+  });
+
+  it('needs reader 3, writer 7 and the feature in both lists', () => {
+    expect(base.state.log[0]?.actions).toContainEqual({
+      protocol: { minReaderVersion: 3, minWriterVersion: 7, readerFeatures: ['deletionVectors'], writerFeatures: ['deletionVectors'] },
+    });
+  });
+
+  it('is cleaned up by a purge, even for a single file', () => {
+    expect(runFrom(two.state, two.now, { type: 'optimize' }).events).toEqual([{ type: 'nothingToOptimize' }]);
+    const purged = runFrom(two.state, two.now, { type: 'optimize', purge: true });
+    expect(query(purged.state)).toMatchObject({ rows: 999_998, cost: { deletionVectorMs: 0 } });
+    expect(runFrom(purged.state, purged.now, { type: 'optimize', purge: true }).events).toEqual([{ type: 'nothingToOptimize' }]);
+  });
+
+  it('is cleaned up by OPTIMIZE too, once more than 5% of a file is deleted', () => {
+    const run = (last: number) =>
+      table({ deletionVectors: true, optimizeMinFileSize: 1 }, load(1_000), load(1_000), { type: 'delete', filter: ids(1, last) }, { type: 'delete', filter: ids(1_001, 1_000 + last) }, { type: 'optimize' });
+    expect(run(50).events.at(-1)?.type).toBe('nothingToOptimize');
+    expect(query(run(51).state)).toMatchObject({ rows: 1_898, filesScanned: 1 });
+  });
+
+  it('VACUUM deletes an old vector but keeps the data file it belonged to', () => {
+    const later = runFrom(two.state, two.now + 8 * DAY, { type: 'vacuum' });
+    expect(event(later.events, 'vacuumed').paths).toHaveLength(1);
+    expect(query(later.state).rows).toBe(999_998);
+    expect(apply(later.state, { type: 'read', version: 2, at: 0 }).events[0]).toMatchObject({ code: 'FILES_MISSING' });
+    expect(tableFacts(later.state).commits.map((commit) => commit.missingFiles)).toEqual([0, 0, 1, 0]);
+  });
+
+  it('drops the file when every row is deleted', () => {
+    const { state } = table({ deletionVectors: true }, load(10), load(10), { type: 'delete', filter: ids(1, 10) });
+    expect(query(state)).toMatchObject({ rows: 10, filesScanned: 1 });
+    expect(storageTotals(state).files).toBe(2);
+  });
+});
+
 describe('UPDATE', () => {
-  it('keeps the row count', () => {
-    const { state, events } = table({}, load(1_000), { type: 'update', filter: ids(10, 19) });
-    expect(query(state)).toMatchObject({ rows: 1_000, filesScanned: 1 });
+  it.each([false, true])('keeps the row count (deletion vectors: %s)', (deletionVectors) => {
+    const { state, events } = table({ deletionVectors }, load(1_000), { type: 'update', filter: ids(10, 19) });
+    expect(query(state).rows).toBe(1_000);
     expect(event(events, 'rowsChanged')).toMatchObject({ operation: 'UPDATE', rows: 10 });
+    expect(query(state).filesScanned).toBe(deletionVectors ? 2 : 1);
   });
 
   it('can be followed by a delete of the same row', () => {
-    const { state } = table({}, load(1_000), { type: 'update', filter: ids(10) }, { type: 'delete', filter: ids(10) });
+    const { state } = table({ deletionVectors: true }, load(1_000), { type: 'update', filter: ids(10) }, { type: 'delete', filter: ids(10) });
     expect(query(state).rows).toBe(999);
   });
 });

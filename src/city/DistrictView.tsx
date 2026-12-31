@@ -17,8 +17,9 @@ export type DistrictProps = {
   events: readonly EngineEvent[];
   /** Goes up with each batch of events. */
   batch: number;
-  /** The files the last query opened, while the result is still current. */
+  /** The files the last query opened and skipped, while the result is still current. */
   opened: readonly string[];
+  skipped: readonly string[];
   version: number;
   selectedPath: string | null;
   showLabel: boolean;
@@ -33,14 +34,14 @@ export type DistrictProps = {
 const MAX_CRANES = 12;
 const NO_PLAN: Plan = { steps: [], duration: 0 };
 
-type Layer = 'lit' | 'litRoof' | 'dark' | 'darkRoof' | 'unfinished' | 'scaffold' | 'empty' | 'opened' | 'posts' | 'broken' | 'pavilions' | 'pavilionRoofs' | 'masts' | 'arms';
+type Layer = 'lit' | 'litRoof' | 'dark' | 'darkRoof' | 'unfinished' | 'scaffold' | 'empty' | 'opened' | 'skippedA' | 'skippedB' | 'posts' | 'broken' | 'pavilions' | 'pavilionRoofs' | 'masts' | 'arms';
 
 /** Scratch object for building matrices. */
 const spot = new Object3D();
 
 /** One table: its buildings, its pier and whatever is moving there. */
 export function DistrictView(props: DistrictProps) {
-  const { district, kit, events, batch, opened, version, selectedPath, showLabel, animate, skipCount, onPlaying, onSelectFile, onSelectVersion } = props;
+  const { district, kit, events, batch, opened, skipped, version, selectedPath, showLabel, animate, skipCount, onPlaying, onSelectFile, onSelectVersion } = props;
   const invalidate = useThree((three) => three.invalidate);
   const layers = useRef(new Map<Layer, InstancedMesh>());
   const picks = useRef(new Map<Layer, (Plot | number)[]>());
@@ -90,12 +91,20 @@ export function DistrictView(props: DistrictProps) {
 
       if (frame.showMarks || frame.courier?.leg === 'town') {
         const until = frame.courier?.leg === 'town' ? frame.courier.position : Infinity;
-        opened.forEach((path, index) => {
+        const mark = (path: string) => {
           const plot = plotOf.get(path);
-          if (!plot || index > until) return;
-          const size = Math.min(1.4, Math.max(0.4, plot.side * 0.5));
-          place('opened', plot.x, BUILDING_HEIGHT + 0.62, plot.z, [size, 1, size]);
+          return plot && { ...plot, size: Math.min(1.4, Math.max(0.4, plot.side * 0.5)) };
+        };
+        opened.forEach((path, index) => {
+          const at = mark(path);
+          if (at && index <= until) place('opened', at.x, BUILDING_HEIGHT + 0.62, at.z, [at.size, 1, at.size]);
         });
+        for (const path of skipped) {
+          const at = mark(path);
+          if (!at) continue;
+          place('skippedA', at.x, BUILDING_HEIGHT + 0.62, at.z, [at.size, 1, at.size]);
+          place('skippedB', at.x, BUILDING_HEIGHT + 0.62, at.z, [-at.size, 1, at.size]);
+        }
       }
 
       for (const post of district.posts) {
@@ -128,7 +137,7 @@ export function DistrictView(props: DistrictProps) {
         barge.current.position.set(district.centerX - 12 + (frame.barge?.progress ?? 0) * 24, 0.2, 2.4);
       }
     },
-    [district, opened, plotOf],
+    [district, opened, skipped, plotOf],
   );
 
   useLayoutEffect(() => {
@@ -206,6 +215,8 @@ export function DistrictView(props: DistrictProps) {
       {layer('scaffold', geometry.box, material.scaffold, buildings, pickFile)}
       {layer('empty', geometry.frame, material.empty, buildings, pickFile)}
       {layer('opened', geometry.dot, material.query, buildings)}
+      {layer('skippedA', geometry.cross, material.empty, buildings)}
+      {layer('skippedB', geometry.cross, material.empty, buildings)}
       {layer('posts', geometry.post, material.post, posts, pickVersion)}
       {layer('broken', geometry.post, material.broken, posts, pickVersion)}
       {layer('pavilions', geometry.box, material.pavilion, posts, pickVersion)}

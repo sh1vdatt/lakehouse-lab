@@ -13,6 +13,7 @@ export const ACCURACY: readonly AccuracySection[] = [
       'Checkpoints: open-source Delta writes one every 10 commits by default, never at version 0. Readers start at the newest usable one.',
       'Skipping files with the lowest and highest value of each column.',
       'OPTIMIZE: which files it picks (under 1 GB), how it groups them, and that a second run does nothing.',
+      'Z-order rewrites every file on every run.',
       'VACUUM: a removed file waits from the moment it was removed. An orphan waits from the moment it was written. The default is 7 days.',
       'Time travel needs both the log and the data files. Newer engines also refuse versions older than the retention period. That is a switch in free play.',
       'Safe retries with an application id and version.',
@@ -28,10 +29,12 @@ export const ACCURACY: readonly AccuracySection[] = [
       'The sample table has no partitions.',
       'Every platform shares one engine here, with the defaults of open-source Delta. Fabric Runtime 2.0 and Databricks pick the OPTIMIZE target from the table size.',
       'Databricks can resolve some conflicts row by row. The lab does not.',
+      'Two-column Z-order is a simple grid. Real Z-order interleaves the bits of the values.',
       'VACUUM writes nothing to the log here. Open-source Delta can log its start and end, depending on a setting and the storage type.',
       'VACUUM has no RETAIN option here. Delta 4.1 ignores it unless it is 0, and uses the table property instead.',
       'Old log files are never cleaned up here. Real tables delete them after 30 days by default.',
       'The lab keeps no rows, only counts and ranges. A delete assumes that rows are spread evenly over the range of a file.',
+      'After a cleanup of deletion vectors, the lowest and highest values are not recalculated.',
     ],
   },
   {
@@ -40,6 +43,7 @@ export const ACCURACY: readonly AccuracySection[] = [
     items: [
       'All query times: 20 ms for a checkpoint, 5 ms for a commit, 50 ms to open a file, 100 MB per second to read, 10 ms to apply a deletion vector.',
       'The orders table, its values, and the file sizes: 20 bytes a row plus 1,000 bytes a file.',
+      'The size of a deletion vector: 1,000 bytes.',
       'The Parquet file in scene 1 and its times.',
     ],
   },

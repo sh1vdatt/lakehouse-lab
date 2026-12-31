@@ -1,4 +1,5 @@
 import { load, loadMany, TOTAL_ROWS } from './controls';
+import { AMOUNT_FILTER } from './scenes';
 import { act, advanceDays, runQuery } from './world';
 import type { TableWorld } from './world';
 
@@ -14,7 +15,9 @@ export const TOOLS = {
   loadOne: { label: 'Load 1,000,000 rows at once', group: 'Load', run: (table) => act(table, load(TOTAL_ROWS)) },
   loadMany: { label: 'Load 1,000,000 rows in 100 loads', group: 'Load', run: (table) => loadMany(table, 100, TOTAL_ROWS / 100) },
   query: { label: 'Run query', group: 'Query', run: (table) => runQuery(table) },
+  queryAmount: { label: 'Query amount = 200', group: 'Query', run: (table) => runQuery(table, AMOUNT_FILTER) },
   optimize: { label: 'OPTIMIZE', group: 'Maintain', run: (table) => act(table, { type: 'optimize' }) },
+  zOrderAmount: { label: 'ZORDER BY (amount)', group: 'Maintain', run: (table) => act(table, { type: 'optimize', zOrderBy: ['amount'] }) },
   vacuumDryRun: { label: 'VACUUM (dry run)', group: 'Maintain', run: (table) => act(table, { type: 'vacuum', dryRun: true }) },
   vacuum: { label: 'VACUUM', group: 'Maintain', run: (table) => act(table, { type: 'vacuum' }) },
   deleteRows: { label: 'DELETE orders 1 to 1,000', group: 'Change', run: (table) => act(table, { type: 'delete', filter: { column: 'order_id', min: 1, max: 1_000 } }) },
@@ -36,6 +39,6 @@ export const TOOLS = {
 export type ToolId = keyof typeof TOOLS;
 
 export const FREE_PLAY_TOOLS: readonly ToolId[] = [
-  'loadOne', 'loadMany', 'query', 'optimize', 'vacuumDryRun', 'vacuum',
+  'loadOne', 'loadMany', 'query', 'queryAmount', 'optimize', 'zOrderAmount', 'vacuumDryRun', 'vacuum',
   'deleteRows', 'updateRows', 'crash', 'advanceDay', 'advanceWeek',
 ];

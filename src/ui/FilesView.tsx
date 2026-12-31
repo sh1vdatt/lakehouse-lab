@@ -16,12 +16,14 @@ function blockSide(bytes: number): number {
 
 type Props = {
   facts: TableFacts;
+  opened: ReadonlySet<string>;
+  skipped: ReadonlySet<string>;
   highlighted: ReadonlySet<string>;
   selectedPath: string | null;
   onSelect: (path: string) => void;
 };
 
-export function FilesView({ facts, highlighted, selectedPath, onSelect }: Props) {
+export function FilesView({ facts, opened, skipped, highlighted, selectedPath, onSelect }: Props) {
   const { files } = facts;
   const counts = new Map<FileKind, number>();
   for (const file of files) counts.set(kindOf(file), (counts.get(kindOf(file)) ?? 0) + 1);
@@ -38,6 +40,7 @@ export function FilesView({ facts, highlighted, selectedPath, onSelect }: Props)
             <Block
               file={file}
               number={index + 1}
+              mark={skipped.has(file.path) ? 'Skipped' : skipped.size > 0 && opened.has(file.path) ? 'Opened' : null}
               isHighlighted={highlighted.has(file.path)}
               isSelected={selectedPath === file.path}
               onSelect={onSelect}
@@ -57,12 +60,14 @@ export function FilesView({ facts, highlighted, selectedPath, onSelect }: Props)
 function Block({
   file,
   number,
+  mark,
   isHighlighted,
   isSelected,
   onSelect,
 }: {
   file: FileFact;
   number: number;
+  mark: 'Skipped' | 'Opened' | null;
   isHighlighted: boolean;
   isSelected: boolean;
   onSelect: (path: string) => void;
@@ -76,12 +81,13 @@ function Block({
       className={`block ${kind}${isHighlighted ? ' highlighted' : ''}`}
       style={{ width: side, height: side }}
       aria-pressed={isSelected}
-      aria-label={`${what} ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated`}
+      aria-label={`${what} ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated${mark ? `, ${mark.toLowerCase()} by the last query` : ''}`}
       onClick={() => onSelect(file.path)}
     >
       <span>{KIND_LABELS[kind]}</span>
       <span>{file.isDeletionVector ? 'Marks' : formatBytes(file.size)}</span>
-      {file.deletedRows > 0 && <strong>−{file.deletedRows.toLocaleString('en')}</strong>}
+      {mark && <strong>{mark}</strong>}
+      {file.deletedRows > 0 && !mark && <strong>−{file.deletedRows.toLocaleString('en')}</strong>}
     </button>
   );
 }

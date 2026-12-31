@@ -1,6 +1,6 @@
 import { apply, createInitialState } from '../engine/apply';
 import { DAY_MS } from '../engine/settings';
-import type { Action, EngineEvent, ReadCompleted, TableSettings, TableState } from '../engine/types';
+import type { Action, EngineEvent, Filter, ReadCompleted, TableSettings, TableState } from '../engine/types';
 
 // What a scene or free play works on: one or two tables, each with its own clock.
 // Everything here is pure, so the same steps always give the same screen.
@@ -22,6 +22,8 @@ export type TableWorld = {
   readonly viewVersion: number | null;
   readonly read: ReadCompleted | null;
   readonly previousRead: ReadCompleted | null;
+  /** The filter of the last query. */
+  readonly filter: Filter | null;
   /** The table changed after the last query. */
   readonly isReadStale: boolean;
   readonly error: string | null;
@@ -42,6 +44,7 @@ export function newTable(id: string, label: string, settings: Partial<TableSetti
     viewVersion: null,
     read: null,
     previousRead: null,
+    filter: null,
     isReadStale: false,
     error: null,
     events: [],
@@ -52,7 +55,7 @@ export function newTable(id: string, label: string, settings: Partial<TableSetti
 
 /** Runs steps one simulated minute apart. */
 export function act(table: TableWorld, ...steps: readonly Step[]): TableWorld {
-  let { state, now, viewVersion, read, previousRead, isReadStale, error } = table;
+  let { state, now, viewVersion, read, previousRead, filter, isReadStale, error } = table;
   const events: EngineEvent[] = [];
   for (const step of steps) {
     const result = apply(state, { ...step, at: now } as Action);
@@ -70,17 +73,19 @@ export function act(table: TableWorld, ...steps: readonly Step[]): TableWorld {
         previousRead = read;
         read = event;
         isReadStale = false;
+        filter = step.type === 'read' ? (step.filter ?? null) : null;
       }
     }
   }
-  return { ...table, state, now, viewVersion, read, previousRead, isReadStale, error, events, batch: table.batch + 1 };
+  return { ...table, state, now, viewVersion, read, previousRead, filter, isReadStale, error, events, batch: table.batch + 1 };
 }
 
 /** Queries the version on screen. A failed query leaves no result behind. */
-export function runQuery(table: TableWorld): TableWorld {
+export function runQuery(table: TableWorld, filter?: Filter): TableWorld {
   const next = act(table, {
     type: 'read',
     ...(table.viewVersion === null ? {} : { version: table.viewVersion }),
+    ...(filter === undefined ? {} : { filter }),
   });
   return next.error === null ? next : { ...next, read: null, previousRead: table.read };
 }
@@ -99,7 +104,12 @@ export function setBlockTimeTravel(table: TableWorld, isOn: boolean): TableWorld
 }
 
 export function mapTables(world: World, change: (table: TableWorld) => TableWorld): World {
+  // Not map(change): map also passes the index, which runQuery would take for a filter.
   return { tables: world.tables.map((table) => change(table)) };
+}
+
+export function mapTable(world: World, id: string, change: (table: TableWorld) => TableWorld): World {
+  return mapTables(world, (table) => (table.id === id ? change(table) : table));
 }
 
 export function tableAt(world: World, index = 0): TableWorld {

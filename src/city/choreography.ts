@@ -48,6 +48,11 @@ const WALK_MS = 700;
 const STOP_MS = 120;
 const CLEAR_MS = 1_500;
 
+function without(paths: readonly string[], others: readonly string[]): string[] {
+  const excluded = new Set(others);
+  return paths.filter((path) => !excluded.has(path));
+}
+
 export function choreograph(events: readonly EngineEvent[]): Plan {
   const steps: { step: AnimationStep; ms: number }[] = [];
   let arriving: string[] = [];
@@ -63,8 +68,17 @@ export function choreograph(events: readonly EngineEvent[]): Plan {
         arriving.push(event.file.path);
         break;
       case 'committed':
-        flush(event.operation === 'OPTIMIZE');
-        steps.push({ step: { kind: 'commit', version: event.version, lit: event.addedPaths, dark: event.removedPaths }, ms: COMMIT_MS });
+        flush(event.operation === 'OPTIMIZE' || event.operation === 'REORG');
+        steps.push({
+          // A new deletion vector removes and adds the same path. That building stays lit.
+          step: {
+            kind: 'commit',
+            version: event.version,
+            lit: without(event.addedPaths, event.removedPaths),
+            dark: without(event.removedPaths, event.addedPaths),
+          },
+          ms: COMMIT_MS,
+        });
         break;
       case 'readCompleted':
         flush(false);

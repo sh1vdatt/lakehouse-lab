@@ -14,6 +14,7 @@ import type {
   ErrorCode,
   LogAction,
   OpenWrite,
+  Protocol,
   TableSettings,
   TableState,
 } from './types';
@@ -69,10 +70,7 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   const configuration = tableProperties(state.settings);
   return addCommit({ ...state, randomState: random.state() }, 'CREATE TABLE', 0, [
     { commitInfo: createTableInfo(action.at, configuration) },
-    // Reader 1 and writer 2 is the protocol's own example, and needs no table features.
-    // Fabric, Databricks and open-source Delta may choose other defaults.
-    // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#protocol-evolution
-    { protocol: { minReaderVersion: 1, minWriterVersion: 2 } },
+    { protocol: protocolFor(state.settings) },
     // The first version of a table must contain a metaData action.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#change-metadata
     {
@@ -87,6 +85,23 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
       },
     },
   ]);
+}
+
+/**
+ * Reader 1 and writer 2 is the protocol's own example, and needs no table features.
+ * Deletion vectors need reader 3 and writer 7, with the feature in both lists.
+ * Fabric, Databricks and open-source Delta may choose other defaults.
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#protocol-evolution
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#table-features
+ */
+function protocolFor(settings: TableSettings): Protocol {
+  if (!settings.deletionVectors) return { minReaderVersion: 1, minWriterVersion: 2 };
+  return {
+    minReaderVersion: 3,
+    minWriterVersion: 7,
+    readerFeatures: ['deletionVectors'],
+    writerFeatures: ['deletionVectors'],
+  };
 }
 
 /** An ordinary write: the files reach storage, then one commit makes them visible. */

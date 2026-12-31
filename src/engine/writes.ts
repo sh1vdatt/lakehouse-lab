@@ -1,6 +1,6 @@
-import { appendInfo, changeInfo, optimizeInfo } from './commitInfo';
+import { appendInfo, changeInfo, optimizeInfo, reorgInfo } from './commitInfo';
 import { queryCost, rewriteCostMs } from './cost';
-import { replay, statsOf, visibleRows } from './log';
+import { deletionVectorPath, replay, statsOf, visibleRows } from './log';
 import { createRandom } from './random';
 import {
   dateText,
@@ -15,6 +15,7 @@ import type {
   Action,
   AddFile,
   DataFile,
+  DeletionVector,
   EngineEvent,
   ErrorCode,
   FileStats,
@@ -58,7 +59,7 @@ export function prepareWrite(state: TableState, input: WriteInput, at: number): 
     case 'append':
       return prepareAppend(state, input, at);
     case 'optimize':
-      return prepareOptimize(state, at);
+      return prepareOptimize(state, input, at);
     case 'delete':
     case 'update':
       return prepareChange(state, input, at);
@@ -131,20 +132,45 @@ export function recordedTxnVersion(state: TableState, appId: string): number | n
   return null;
 }
 
+/** Open-source Delta also rewrites files when more than 5% of their rows are deleted. */
+const MAX_DELETED_ROWS_RATIO = 0.05;
+
 /**
- * Bin-packing: files under the minimum size, smallest first, fill bins up to the target.
- * A bin with one file is left alone, so a second run finds nothing to do.
+ * - Bin-packing: files under the minimum size, smallest first, fill bins up to the
+ *   target. A bin with one file is left alone, so a second run finds nothing to do.
+ * - Z-order: rewrites every file each time, into floor(total bytes / target) files.
+ * - REORG (purge): rewrites every file that has deleted rows, even if it is alone.
  * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/commands/OptimizeTableCommand.scala
  * https://docs.delta.io/optimizations-oss/
  *
  * The data does not change, so every action has `dataChange: false`.
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
  */
-function prepareOptimize(state: TableState, at: number): Prepared {
+function prepareOptimize(state: TableState, input: WriteOf<'optimize'>, at: number): Prepared {
+  const zOrderBy = input.zOrderBy ?? [];
+  if (zOrderBy.length > 2 || !zOrderBy.every(isNumberColumn) || new Set(zOrderBy).size !== zOrderBy.length) {
+    return failure(
+      'INVALID_COLUMN',
+      `This simulation can Z-order by one or two of: ${Object.keys(NUMBER_COLUMNS).join(', ')}.`,
+    );
+  }
+
   const { optimizeMinFileSize: minSize, optimizeTargetFileSize: target } = state.settings;
+  const active = replay(state.log, latestVersion(state));
   const random = createRandom(state.randomState);
-  const candidates = replay(state.log, latestVersion(state)).filter((file) => file.size < minSize);
-  const bins = packBins(candidates, target).filter((bin) => bin.length > 1);
+  const isZOrder = zOrderBy.length > 0;
+  const purge = input.purge === true;
+
+  const deletedRatio = (file: AddFile) =>
+    (file.deletionVector?.cardinality ?? 0) / Math.max(1, statsOf(file)?.numRecords ?? 1);
+  const candidates = isZOrder
+    ? active
+    : active.filter((file) =>
+        purge ? deletedRatio(file) > 0 : file.size < minSize || deletedRatio(file) > MAX_DELETED_ROWS_RATIO,
+      );
+  const bins = isZOrder
+    ? [candidates].filter((bin) => bin.length > 0)
+    : packBins(candidates, target).filter((bin) => bin.length > 1 || (purge && bin.length === 1));
   if (bins.length === 0) return { ok: false, event: { type: 'nothingToOptimize' } };
 
   const old = bins.flat();
@@ -152,30 +178,35 @@ function prepareOptimize(state: TableState, at: number): Prepared {
   const removedRows: Record<string, readonly Filter[]> = {};
   for (const bin of bins) {
     const merged = mergeFiles(bin);
-    const add = makeFile(random, {
-      index: adds.length,
-      size: SIMULATED_BYTES_PER_FILE + merged.dataBytes,
-      at,
-      stats: merged.stats,
-      dataChange: false,
-    });
-    adds.push(add);
+    const pieces = isZOrder
+      ? splitByColumns(merged, zOrderBy, Math.max(1, Math.floor(sum(bin, (file) => file.size) / target)))
+      : [merged];
     const gone = bin.flatMap((file) => state.removedRows[file.path] ?? []);
-    if (gone.length > 0) removedRows[add.path] = gone;
+    for (const piece of pieces) {
+      const add = makeFile(random, {
+        index: adds.length,
+        size: SIMULATED_BYTES_PER_FILE + piece.dataBytes,
+        at,
+        stats: piece.stats,
+        dataChange: false,
+      });
+      adds.push(add);
+      if (gone.length > 0) removedRows[add.path] = gone;
+    }
   }
 
   const bytesWritten = sum(adds, (add) => add.size);
   return {
     ok: true,
     write: {
-      operation: 'OPTIMIZE',
+      operation: purge ? 'REORG' : 'OPTIMIZE',
       readVersion: latestVersion(state),
       readPaths: old.map((file) => file.path),
       isBlindAppend: false,
       changesData: false,
       files: adds.map((add) => toDataFile(add, at)),
       actions: [
-        { commitInfo: optimizeInfo(at) },
+        { commitInfo: purge ? reorgInfo(at) : optimizeInfo(at, zOrderBy) },
         ...old.map((file) => ({ remove: toRemove(file, at, false) })),
         ...adds.map((add) => ({ add })),
       ],
@@ -214,7 +245,7 @@ function packBins(files: readonly AddFile[], target: number): AddFile[][] {
 
 type Merged = { readonly dataBytes: number; readonly stats: FileStats };
 
-/** The new file covers the ranges of all the old ones. */
+/** Simplification: deleted rows free up their share of the bytes, and bounds stay as they were. */
 function mergeFiles(files: readonly AddFile[]): Merged {
   const minValues: Record<string, string | number> = {};
   const maxValues: Record<string, string | number> = {};
@@ -248,8 +279,67 @@ function dataBytes(file: AddFile, rows: number): number {
 }
 
 /**
- * Every file that holds a matching row is read and rewritten in full (copy-on-write).
- * That is the default in open-source Delta: https://docs.delta.io/delta-deletion-vectors/
+ * INVENTED: values are spread evenly. One column gives each file its own slice of the
+ * range. Two columns split the files into a grid, so each column gets fewer slices.
+ * Real Z-order interleaves the bits of the values, with the same trade-off:
+ * https://docs.delta.io/optimizations-oss/#z-ordering-multi-dimensional-clustering
+ */
+function splitByColumns(merged: Merged, columns: readonly string[], count: number): Merged[] {
+  const [first, second] = columns;
+  const secondCount = second === undefined ? 1 : largestDivisorUpToRoot(count);
+  const firstCount = count / secondCount;
+  const { numRecords } = merged.stats;
+
+  return Array.from({ length: count }, (_, index) => {
+    const minValues = { ...merged.stats.minValues };
+    const maxValues = { ...merged.stats.maxValues };
+    const slice = (column: string | undefined, part: number, parts: number) => {
+      if (column === undefined || !isNumberColumn(column)) return;
+      const low = toUnits(column, minValues[column]);
+      const span = toUnits(column, maxValues[column]) - low + 1;
+      const start = low + Math.floor((span * part) / parts);
+      const end = low + Math.floor((span * (part + 1)) / parts) - 1;
+      minValues[column] = fromUnits(column, start);
+      maxValues[column] = fromUnits(column, Math.max(start, end));
+    };
+    slice(first, Math.floor(index / secondCount), firstCount);
+    slice(second, index % secondCount, secondCount);
+    return {
+      dataBytes: share(merged.dataBytes, index, count),
+      stats: {
+        numRecords: share(numRecords, index, count),
+        minValues,
+        maxValues,
+        nullCount: Object.fromEntries(
+          Object.entries(merged.stats.nullCount).map(([column, nulls]) => [column, share(nulls, index, count)]),
+        ),
+      },
+    };
+  });
+}
+
+/** Splits a whole number into parts that add up to it exactly. */
+function share(total: number, index: number, count: number): number {
+  return Math.floor((total * (index + 1)) / count) - Math.floor((total * index) / count);
+}
+
+function largestDivisorUpToRoot(value: number): number {
+  for (let divisor = Math.floor(Math.sqrt(value)); divisor > 1; divisor--) {
+    if (value % divisor === 0) return divisor;
+  }
+  return 1;
+}
+
+/** Invented. Real vectors are compressed bitmaps, so the size depends on the rows. */
+export const SIMULATED_DELETION_VECTOR_BYTES = 1_000;
+
+/**
+ * Without deletion vectors, every file that holds a matching row is rewritten. With them,
+ * the data file stays and a small vector marks the rows.
+ * https://docs.delta.io/delta-deletion-vectors/
+ *
+ * The same path may be removed and added in one commit if the vector ids differ.
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#add-file-and-remove-file
  */
 function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, at: number): Prepared {
   const { filter } = input;
@@ -268,30 +358,68 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
 
   const removes: RemoveFile[] = [];
   const adds: AddFile[] = [];
+  const files: DataFile[] = [];
   const removedRows: Record<string, readonly Filter[]> = {};
   let rows = 0;
+  const addFile = (size: number, stats: FileStats): AddFile => {
+    const add = makeFile(random, { index: adds.length, size, at, stats, dataChange: true });
+    adds.push(add);
+    files.push(toDataFile(add, at));
+    return add;
+  };
 
   for (const { file, stats, matched } of matches) {
     if (matched === 0) continue;
     rows += matched;
     removes.push(toRemove(file, at, true));
-    const rowsAfter = operation === 'DELETE' ? visibleRows(file) - matched : visibleRows(file);
-    if (rowsAfter === 0) continue;
-    const add = makeFile(random, {
-      index: adds.length,
-      size: SIMULATED_BYTES_PER_FILE + dataBytes(file, rowsAfter),
-      at,
-      stats: { ...(operation === 'DELETE' ? trimBounds(stats, filter) : touchDate(stats, at)), numRecords: rowsAfter },
-      dataChange: true,
-    });
-    adds.push(add);
-    const gone = state.removedRows[file.path] ?? [];
-    const known = operation === 'DELETE' ? [...gone, filter] : gone;
-    if (known.length > 0) removedRows[add.path] = known;
+    const gone = [...(state.removedRows[file.path] ?? []), filter];
+    const kept = visibleRows(file) - matched;
+
+    if (!state.settings.deletionVectors) {
+      const rowsAfter = operation === 'DELETE' ? kept : visibleRows(file);
+      if (rowsAfter === 0) continue;
+      const add = addFile(SIMULATED_BYTES_PER_FILE + dataBytes(file, rowsAfter), {
+        ...(operation === 'DELETE' ? trimBounds(stats, filter) : touchDate(stats, at)),
+        numRecords: rowsAfter,
+      });
+      const known = operation === 'DELETE' ? gone : state.removedRows[file.path];
+      if (known !== undefined) removedRows[add.path] = known;
+      continue;
+    }
+
+    if (kept > 0) {
+      const deletionVector: DeletionVector = {
+        storageType: 'u',
+        pathOrInlineDv: random.guid(),
+        sizeInBytes: SIMULATED_DELETION_VECTOR_BYTES,
+        cardinality: (file.deletionVector?.cardinality ?? 0) + matched,
+      };
+      files.push({
+        path: deletionVectorPath(deletionVector),
+        size: SIMULATED_DELETION_VECTOR_BYTES,
+        createdAt: at,
+        kind: 'deletionVector',
+      });
+      adds.push({
+        ...file,
+        dataChange: true,
+        // `numRecords` stays the physical count. The bounds may now be too wide.
+        // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#per-file-statistics
+        stats: JSON.stringify({ ...stats, tightBounds: false }),
+        deletionVector,
+      });
+      removedRows[file.path] = gone;
+    }
+    if (operation === 'UPDATE') {
+      addFile(SIMULATED_BYTES_PER_FILE + dataBytes(file, matched), {
+        ...touchDate(clampBounds(stats, filter), at, true),
+        numRecords: matched,
+      });
+    }
   }
   if (rows === 0) return { ok: false, event: { type: 'nothingToChange' } };
 
-  const bytesWritten = sum(adds, (add) => add.size);
+  const bytesWritten = sum(files, (file) => file.size);
   return {
     ok: true,
     write: {
@@ -300,7 +428,7 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
       readPaths: candidates.map((file) => file.path),
       isBlindAppend: false,
       changesData: true,
-      files: adds.map((add) => toDataFile(add, at)),
+      files,
       actions: [
         { commitInfo: changeInfo(at, operation, describeFilter(filter)) },
         ...removes.map((remove): LogAction => ({ remove })),
@@ -325,7 +453,8 @@ function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, a
 
 /**
  * INVENTED: rows are spread evenly over each file's range. Running totals are rounded,
- * not each file, so small shares in many files still add up to whole rows.
+ * not each file, so a filter for one `order_id` finds one row in the whole table even
+ * after Z-order has mixed the ids over many files.
  */
 function countMatches(state: TableState, files: readonly AddFile[], filter: Filter) {
   let exact = 0;
@@ -360,6 +489,17 @@ function trimBounds(stats: FileStats, filter: Filter): FileStats {
   return withBounds(stats, column, from <= low && to < high ? to + 1 : low, to >= high && from > low ? from - 1 : high);
 }
 
+function clampBounds(stats: FileStats, filter: Filter): FileStats {
+  const { column } = filter;
+  if (!isNumberColumn(column)) return stats;
+  return withBounds(
+    stats,
+    column,
+    Math.max(toUnits(column, stats.minValues[column]), toUnits(column, filter.min)),
+    Math.min(toUnits(column, stats.maxValues[column]), toUnits(column, filter.max)),
+  );
+}
+
 function withBounds(stats: FileStats, column: keyof typeof NUMBER_COLUMNS, low: number, high: number): FileStats {
   return {
     ...stats,
@@ -369,8 +509,13 @@ function withBounds(stats: FileStats, column: keyof typeof NUMBER_COLUMNS, low: 
 }
 
 /** The sample UPDATE sets `order_date` to today. */
-function touchDate(stats: FileStats, at: number): FileStats {
-  return { ...stats, maxValues: { ...stats.maxValues, order_date: dateText(at) } };
+function touchDate(stats: FileStats, at: number, everyRow = false): FileStats {
+  const today = dateText(at);
+  return {
+    ...stats,
+    minValues: everyRow ? { ...stats.minValues, order_date: today } : stats.minValues,
+    maxValues: { ...stats.maxValues, order_date: today },
+  };
 }
 
 /** Whole steps of the column, so 12.34 becomes 1234 and the sums stay exact. */
@@ -407,7 +552,12 @@ export function logWork(state: TableState, version: number) {
 }
 
 function toRemove(file: AddFile, at: number, dataChange: boolean): RemoveFile {
-  return { path: file.path, dataChange, deletionTimestamp: at };
+  return {
+    path: file.path,
+    dataChange,
+    deletionTimestamp: at,
+    ...(file.deletionVector ? { deletionVector: file.deletionVector } : {}),
+  };
 }
 
 function toDataFile({ path, size }: AddFile, at: number): DataFile {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planParquetRead, sampleParquetFile } from '../src/engine/parquet';
+import { storageTotals } from '../src/engine/inspect';
 import { race, RACE_WRITES, tableWithLoads } from '../src/scenes/controls';
 import type { RaceWrite } from '../src/scenes/controls';
 import { describeEvents } from '../src/scenes/describe';
@@ -32,7 +33,7 @@ const playNumber = (number: number) => {
     const body = typeof step?.text === 'function' ? step.text(run.entries.at(-1) ?? run.world) : (step?.text ?? []);
     return [...body, ...(step?.action?.result?.(run.world) ?? [])].join(' ');
   });
-  return { scene, runs, text };
+  return { scene, runs, text, last: runs.at(-1)?.world ?? { tables: [] } };
 };
 
 describe('every scene', () => {
@@ -96,6 +97,19 @@ describe('what the scenes claim', () => {
     expect(rows.slice(1)).toEqual([0, 2_000_000, 1_000_000, 1_000_000]);
   });
 
+  it('scene 8: 16, 1, 16 and 4 files', () => {
+    const { runs, text } = playNumber(8);
+    expect(runs.slice(0, 4).map((run) => tableAt(run.world).read?.filesScanned)).toEqual([16, 1, 16, 4]);
+    expect(text[3]).toContain('Amount now opens 4');
+    expect(text[4]).toContain('all 16 files');
+  });
+
+  it('scene 9: 20 MB against 1 KB, and both end up clean', () => {
+    const { text, last } = playNumber(9);
+    expect(text[0]).toContain('wrote 20.0 MB. The second wrote 1.0 KB');
+    expect(last.tables.map((table) => storageTotals(table.state).otherBytes)).toEqual([0, 0]);
+  });
+
   it('scene 1: more row groups help a search and hurt a full read', () => {
     const [few, many] = [sampleParquetFile(5), sampleParquetFile(50)];
     const one = { min: 420_000, max: 420_000 };
@@ -104,6 +118,23 @@ describe('what the scenes claim', () => {
     expect(planParquetRead(many, columns, null).ms).toBeGreaterThan(planParquetRead(few, columns, null).ms);
     expect(planParquetRead(many, ['amount'], one)).toMatchObject({ rowGroupsRead: 1 });
     expect(planParquetRead(many, ['amount'], one).chunks.size).toBe(2);
+  });
+});
+
+describe('two tables side by side', () => {
+  it('a query without a filter leaves no filter on either table', () => {
+    const scene = findScene(3);
+    if (!scene) throw new Error('no scene 3');
+    let run = startScene(scene);
+    while (run.world.tables.some(({ read }) => read === null)) {
+      const before = run;
+      const step = scene.steps[run.index];
+      if (step?.action) run = reduceScene(scene, run, { type: 'run' });
+      if (step?.question) run = reduceScene(scene, run, { type: 'answer', option: 0 });
+      if (run.world.tables.some(({ read }) => read === null)) run = reduceScene(scene, run, { type: 'next' });
+      if (run === before) throw new Error('stuck');
+    }
+    expect(run.world.tables.map(({ filter }) => filter)).toEqual([null, null]);
   });
 });
 

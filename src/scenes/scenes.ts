@@ -1,8 +1,10 @@
 import { storageTotals } from '../engine/inspect';
+import { statsOf } from '../engine/log';
+import type { Filter } from '../engine/types';
 import { load, loadMany, raceTable, TOTAL_ROWS } from './controls';
 import { formatBytes, formatCount, formatMs, formatRows, formatTimes } from './format';
 import type { Scene } from './types';
-import { act, advanceDays, lastEvent, mapTables, newTable, runQuery, tableAt, viewVersion } from './world';
+import { act, advanceDays, lastEvent, mapTable, mapTables, newTable, runQuery, tableAt, viewVersion } from './world';
 import type { TableWorld, World } from './world';
 
 // The guided scenes. Every number in the text comes from the engine.
@@ -11,6 +13,7 @@ const queryMs = (table: TableWorld) => table.read?.cost.totalMs ?? 0;
 const previousMs = (table: TableWorld) => table.previousRead?.cost.totalMs ?? 0;
 const storage = (table: TableWorld) => formatBytes(storageTotals(table.state).bytes);
 const only = (change: (table: TableWorld) => TableWorld) => (world: World) => mapTables(world, change);
+const id = (value: number): Filter => ({ column: 'order_id', min: value, max: value });
 
 const slowTable = () => loadMany(newTable('orders', 'orders'), 100, TOTAL_ROWS / 100);
 const optimizedTable = () => act(slowTable(), { type: 'optimize' });
@@ -439,7 +442,168 @@ const collide: Scene = {
   ],
 };
 
-export const SCENES: readonly Scene[] = [parquet, firstWrite, smallFiles, optimize, vacuum, crash, collide];
+export const AMOUNT_FILTER: Filter = { column: 'amount', min: 200, max: 200 };
+export const CUSTOMER_FILTER: Filter = { column: 'customer_id', min: 30_000, max: 30_000 };
+const overlapping = () =>
+  loadMany(newTable('orders', 'orders', { optimizeTargetFileSize: 10_001_000 }), 16, 500_000);
+const opened = (table: TableWorld) => `${table.read?.filesScanned ?? 0} of ${(table.read?.filesScanned ?? 0) + (table.read?.filesSkipped ?? 0)} files`;
+
+const zOrder: Scene = {
+  number: 8,
+  title: 'Z-order and data skipping',
+  summary: 'Two common filters, one table. You cannot make both perfect.',
+  tradeOff: 'One column makes one filter very fast. Two columns make both only fairly fast. And every run rewrites everything.',
+  start: () => ({ tables: [overlapping()] }),
+  steps: [
+    {
+      title: 'A filter that skips nothing',
+      text: [
+        '16 files. Every file holds orders of all amounts and all customers.',
+        'People search by amount and by customer. (This scene uses a small target file size of 10 MB. With the usual 1 GB, this table would be a single file.)',
+      ],
+      action: {
+        label: 'Query amount = 200',
+        run: only((table) => runQuery(table, AMOUNT_FILTER)),
+        result: (world) => [`It opened ${opened(tableAt(world))}. Each file's range includes 200, so none could be skipped.`],
+      },
+    },
+    {
+      title: 'Z-order by amount',
+      text: ['This rewrites the files so that similar amounts sit together.'],
+      action: {
+        label: 'OPTIMIZE ZORDER BY (amount)',
+        run: only((table) => runQuery(act(table, { type: 'optimize', zOrderBy: ['amount'] }), AMOUNT_FILTER)),
+        result: (world) => [
+          `The same query opened ${opened(tableAt(world))}: ${formatMs(previousMs(tableAt(world)))} became ${formatMs(queryMs(tableAt(world)))} (simulated).`,
+        ],
+      },
+    },
+    {
+      title: 'And the other filter?',
+      text: ['Now someone searches for customer 30,000.'],
+      question: {
+        prompt: 'How many of the 16 files does it open?',
+        options: ['1', '4', '16'],
+        answer: 2,
+        why: 'The rows are sorted by amount. Any customer can be in any file.',
+      },
+      action: {
+        label: 'Query customer 30,000',
+        run: only((table) => runQuery(table, CUSTOMER_FILTER)),
+        result: (world) => [`It opened ${opened(tableAt(world))}.`],
+      },
+    },
+    {
+      title: 'Z-order by both',
+      text: ['Two columns have to share the same 16 files.'],
+      action: {
+        label: 'OPTIMIZE ZORDER BY (amount, customer_id)',
+        run: only((table) =>
+          runQuery(runQuery(act(table, { type: 'optimize', zOrderBy: ['amount', 'customer_id'] }), AMOUNT_FILTER), CUSTOMER_FILTER),
+        ),
+        result: (world) => [
+          `Customer opens ${opened(tableAt(world))}. Amount now opens ${tableAt(world).previousRead?.filesScanned ?? 0} as well, where it was 1.`,
+          'Both filters are fairly fast. Neither is as fast as it could be.',
+        ],
+      },
+    },
+    {
+      title: 'Run it again',
+      text: ['Nothing changed since the last run.'],
+      action: {
+        label: 'OPTIMIZE ZORDER BY (amount, customer_id)',
+        run: only((table) => act(table, { type: 'optimize', zOrderBy: ['amount', 'customer_id'] })),
+        result: (world) => {
+          const event = lastEvent(tableAt(world), 'optimized');
+          return [
+            `It rewrote all ${event?.filesRemoved ?? 0} files again: ${formatBytes(event?.bytesWritten ?? 0)} written. Plain OPTIMIZE would have done nothing.`,
+            'For new tables, Databricks recommends liquid clustering instead of Z-order.',
+          ];
+        },
+      },
+    },
+  ],
+};
+
+const changes: Scene = {
+  number: 9,
+  title: 'Delete one row',
+  summary: 'Rewrite the file, or just mark the row? Pay now, or pay on every read.',
+  tradeOff: 'Rewriting makes the delete slow and reads fast. Deletion vectors do the opposite.',
+  start: () => ({
+    tables: [
+      act(newTable('copy', 'Rewrite the file'), load(TOTAL_ROWS)),
+      act(newTable('vector', 'Deletion vector', { deletionVectors: true }), load(TOTAL_ROWS)),
+    ],
+  }),
+  steps: [
+    {
+      title: 'One customer asks to be forgotten',
+      text: ['Both tables have one file with 1,000,000 rows. You delete a single row from each.', 'Parquet files are never changed in place.'],
+      question: {
+        prompt: 'How much does the first table have to write?',
+        options: ['Almost nothing', 'About 20 bytes, the size of the row', 'About 20 MB, the whole file'],
+        answer: 2,
+        why: 'It copies the other 999,999 rows to a new file. The second table only writes a small file that marks the row.',
+      },
+      action: {
+        label: 'DELETE one row',
+        run: only((table) => act(table, { type: 'delete', filter: id(500) })),
+        result: (world) => {
+          const written = [0, 1].map((index) => formatBytes(lastEvent(tableAt(world, index), 'rowsChanged')?.bytesWritten ?? 0));
+          return [`The first table wrote ${written[0]}. The second wrote ${written[1]} (an invented size).`];
+        },
+      },
+    },
+    {
+      title: 'Now read both',
+      text: ['The second table must check the marks each time it reads the file.'],
+      action: {
+        label: 'Run query',
+        run: only(runQuery),
+        result: (world) => [
+          `Both see ${formatRows(tableAt(world, 1).read?.rows ?? 0)}. The second table pays ${formatMs(tableAt(world, 1).read?.cost.deletionVectorMs ?? 0)} extra, and will pay it on every query (simulated).`,
+        ],
+      },
+    },
+    {
+      title: 'The row is still there',
+      text: (world) => {
+        const add = tableAt(world, 1).read?.activeFiles[0];
+        return [
+          `The second table's data file still has ${formatRows(add ? (statsOf(add)?.numRecords ?? 0) : 0)}. One is only marked as deleted.`,
+          'In the first table, the old file with the row is also still in storage.',
+        ];
+      },
+      question: {
+        prompt: 'When is the deleted row really gone from storage?',
+        options: ['Right after the DELETE', 'After the file is rewritten, and VACUUM deletes the old one', 'After 100 more commits'],
+        answer: 1,
+        why: 'This matters when someone has a legal right to be forgotten. DELETE alone is not enough.',
+      },
+    },
+    {
+      title: 'Clean up the marks',
+      text: ['REORG TABLE … APPLY (PURGE) rewrites the files that have marks. So the second table pays for the rewrite after all, but at a time you choose.'],
+      action: {
+        label: 'REORG … APPLY (PURGE)',
+        run: (world) => mapTable(world, 'vector', (table) => runQuery(act(table, { type: 'optimize', purge: true }))),
+        result: (world) => [`Reads are back to full speed: ${formatMs(queryMs(tableAt(world, 1)))} (simulated).`],
+      },
+    },
+    {
+      title: 'And finally, VACUUM',
+      text: ['The old files still hold the deleted row.'],
+      action: {
+        label: 'Advance 8 days and VACUUM both',
+        run: only((table) => act(advanceDays(table, 8), { type: 'vacuum' })),
+        result: () => ['Now the row is gone from both tables, and so is the option to go back.'],
+      },
+    },
+  ],
+};
+
+export const SCENES: readonly Scene[] = [parquet, firstWrite, smallFiles, optimize, vacuum, crash, collide, zOrder, changes];
 
 export function findScene(number: number): Scene | undefined {
   return SCENES.find((scene) => scene.number === number);

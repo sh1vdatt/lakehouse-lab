@@ -63,6 +63,7 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
           events: table.events,
           batch: table.batch,
           opened: marks?.scannedPaths ?? [],
+          skipped: marks?.skippedPaths ?? [],
         };
       }),
     [tables],
@@ -137,12 +138,15 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
               {tables.map(({ table, facts }) => {
                 const own = selection?.tableId === table.id ? selection : null;
                 const commit = own && 'version' in own ? facts.commits.find(({ version }) => version === own.version) : undefined;
+                const marks = townTables.find(({ id }) => id === table.id);
                 return (
                   <section key={table.id} aria-label={`${current}, ${table.label}`}>
                     {isPair && <h3>{table.label}</h3>}
                     {current === 'Files' ? (
                       <FilesView
                         facts={facts}
+                        opened={new Set(marks?.opened)}
+                        skipped={new Set(marks?.skipped)}
                         highlighted={new Set(commit?.addedPaths)}
                         selectedPath={own && 'path' in own ? own.path : null}
                         onSelect={(path) => setSelection({ tableId: table.id, path })}

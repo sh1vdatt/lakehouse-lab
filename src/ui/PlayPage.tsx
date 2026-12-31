@@ -30,9 +30,13 @@ function ToolButtons({ onRun }: { onRun: (run: Tool['run']) => void }) {
 }
 
 export function PlayPage() {
+  const [hasVectors, setHasVectors] = useState(false);
   const [table, setTable] = useState(() => newTable('orders', 'orders'));
   const change = (update: (world: World) => World) => setTable((current) => update(single(current)).tables[0] ?? current);
-  const reset = () => setTable((current) => ({ ...newTable('orders', 'orders'), batch: current.batch + 1 }));
+  const reset = (deletionVectors: boolean) => {
+    setHasVectors(deletionVectors);
+    setTable((current) => ({ ...newTable('orders', 'orders', { deletionVectors }), batch: current.batch + 1 }));
+  };
   return (
     <main className="page">
       <h1>Free play</h1>
@@ -48,7 +52,11 @@ export function PlayPage() {
             />
             Block versions older than the retention period. Delta 4.1+ and Databricks Runtime 18+ behave like this.
           </label>
-          <button type="button" className="quiet" onClick={reset}>
+          <label className="switch">
+            <input type="checkbox" checked={hasVectors} onChange={(event) => reset(event.target.checked)} />
+            Use deletion vectors. This starts a new table.
+          </label>
+          <button type="button" className="quiet" onClick={() => reset(hasVectors)}>
             Reset
           </button>
         </section>

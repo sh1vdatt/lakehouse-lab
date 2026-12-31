@@ -39,16 +39,25 @@ export function appendInfo(at: number): CommitInfo {
   };
 }
 
-export function optimizeInfo(at: number): CommitInfo {
+export function optimizeInfo(at: number, zOrderBy: readonly string[]): CommitInfo {
   return {
     timestamp: at,
     operation: 'OPTIMIZE',
     operationParameters: {
       predicate: '[]',
-      zOrderBy: '[]',
+      zOrderBy: JSON.stringify(zOrderBy),
       clusterBy: '[]',
       auto: false,
     },
+    isBlindAppend: false,
+  };
+}
+
+export function reorgInfo(at: number): CommitInfo {
+  return {
+    timestamp: at,
+    operation: 'REORG',
+    operationParameters: { predicate: '[]', applyPurge: true },
     isBlindAppend: false,
   };
 }

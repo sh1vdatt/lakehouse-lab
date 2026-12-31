@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: TableSettings = {
   optimizeTargetFileSize: 1_073_741_824,
   deletedFileRetentionMs: 7 * DAY_MS,
   blockTimeTravelPastRetention: false,
+  deletionVectors: false,
 };
 
 /** The table properties to record in `metaData`, only for values that are not defaults. */
@@ -29,5 +30,6 @@ export function tableProperties(settings: TableSettings): Record<string, string>
       : {
           'delta.deletedFileRetentionDuration': `interval ${settings.deletedFileRetentionMs / 3_600_000} hours`,
         }),
+    ...(settings.deletionVectors ? { 'delta.enableDeletionVectors': 'true' } : {}),
   };
 }

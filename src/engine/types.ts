@@ -47,6 +47,8 @@ export type RemoveFile = {
 export type FileStats = {
   /** Physical rows in the file, including rows that a deletion vector marks as deleted. */
   readonly numRecords: number;
+  /** False when min and max may be wider than the rows that are left. */
+  readonly tightBounds?: boolean;
   readonly minValues: Readonly<Record<string, string | number>>;
   readonly maxValues: Readonly<Record<string, string | number>>;
   readonly nullCount: Readonly<Record<string, number>>;
@@ -141,6 +143,8 @@ export type TableSettings = {
   readonly deletedFileRetentionMs: number;
   /** Newer engines refuse old versions even when the files still exist. */
   readonly blockTimeTravelPastRetention: boolean;
+  /** `delta.enableDeletionVectors` */
+  readonly deletionVectors: boolean;
 };
 
 /** A write that has put its files in storage but has not committed yet. */
@@ -191,9 +195,15 @@ export type AppendInput = {
   readonly txn?: { readonly appId: string; readonly version: number };
 };
 
+export type OptimizeInput = {
+  readonly zOrderBy?: readonly string[];
+  /** REORG TABLE ... APPLY (PURGE): rewrites only files that have a deletion vector. */
+  readonly purge?: boolean;
+};
+
 export type WriteInput =
   | ({ readonly kind: 'append' } & AppendInput)
-  | { readonly kind: 'optimize' }
+  | ({ readonly kind: 'optimize' } & OptimizeInput)
   | { readonly kind: 'delete'; readonly filter: Filter }
   | { readonly kind: 'update'; readonly filter: Filter };
 
@@ -205,7 +215,7 @@ type Timed = {
 export type Action =
   | ({ readonly type: 'createTable'; readonly name: string } & Timed)
   | ({ readonly type: 'append' } & AppendInput & Timed)
-  | ({ readonly type: 'optimize' } & Timed)
+  | ({ readonly type: 'optimize' } & OptimizeInput & Timed)
   | ({ readonly type: 'delete'; readonly filter: Filter } & Timed)
   | ({ readonly type: 'update'; readonly filter: Filter } & Timed)
   | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed)
@@ -223,6 +233,7 @@ export type ErrorCode =
   | 'VERSION_NOT_FOUND'
   | 'INVALID_APPEND'
   | 'INVALID_FILTER'
+  | 'INVALID_COLUMN'
   | 'FILES_MISSING'
   | 'BEYOND_RETENTION'
   | 'WRITE_EXISTS'

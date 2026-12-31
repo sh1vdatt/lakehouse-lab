@@ -61,12 +61,14 @@ export function makeKit() {
   const frame = new RingGeometry(0.6, 0.7, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2);
   const roof = new ConeGeometry(0.74, 1, 4, 1).rotateY(Math.PI / 4);
   const box = new BoxGeometry(1, 1, 1);
+  const cross = new BoxGeometry(1.2, 0.06, 0.18).rotateY(Math.PI / 4);
   const litWall = windows('#3a3f55', COLORS.active);
   return {
     geometry: {
       box,
       roof,
       frame,
+      cross,
       post: new CylinderGeometry(0.09, 0.09, 1, 6),
       ball: new SphereGeometry(0.28, 12, 8),
       person: new CapsuleGeometry(0.28, 0.6, 3, 8),

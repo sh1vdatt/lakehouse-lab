@@ -1,4 +1,4 @@
-import { replay } from './log';
+import { deletionVectorPath, replay } from './log';
 import type { DataFile, TableState } from './types';
 
 /**
@@ -12,13 +12,21 @@ import type { DataFile, TableState } from './types';
  */
 export function filesToVacuum(state: TableState, now: number): DataFile[] {
   const deleteBefore = now - state.settings.deletedFileRetentionMs;
-  const keep = new Set(replay(state.log, state.log.at(-1)?.version ?? -1).map((file) => file.path));
+  const keep = new Set<string>();
+  const keepFile = (path: string, vector: Parameters<typeof deletionVectorPath>[0] | undefined) => {
+    keep.add(path);
+    if (vector) keep.add(deletionVectorPath(vector));
+  };
+
+  for (const file of replay(state.log, state.log.at(-1)?.version ?? -1)) {
+    keepFile(file.path, file.deletionVector);
+  }
   for (const { actions } of state.log) {
     for (const action of actions) {
       if (!('remove' in action)) continue;
       // A tombstone with no time counts as very old, as in VacuumCommand.
-      const { path, deletionTimestamp = 0 } = action.remove;
-      if (deletionTimestamp >= deleteBefore) keep.add(path);
+      const { path, deletionTimestamp = 0, deletionVector } = action.remove;
+      if (deletionTimestamp >= deleteBefore) keepFile(path, deletionVector);
     }
   }
   return state.disk.filter((file) => file.createdAt < deleteBefore && !keep.has(file.path));

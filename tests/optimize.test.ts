@@ -54,3 +54,55 @@ describe('OPTIMIZE (bin-packing)', () => {
     expect(query(result.state).rows).toBe(120_000);
   });
 });
+
+describe('Z-order', () => {
+  // 16 files whose value ranges all overlap.
+  const target = { optimizeTargetFileSize: 10_001_000 };
+  const base = table(target, ...loads(16, 500_000));
+  const amount = { column: 'amount', min: 200, max: 200 };
+  const customer = { column: 'customer_id', min: 30_000, max: 30_000 };
+  const scanMs = (state: typeof base.state, filter: typeof amount) => {
+    const read = query(state, { filter });
+    return [read.filesScanned, Number((read.cost.openMs + read.cost.readMs).toFixed(2))];
+  };
+  const zOrder = (...zOrderBy: string[]) => runFrom(base.state, base.now, { type: 'optimize', zOrderBy });
+
+  it('cannot skip anything before', () => {
+    expect(scanMs(base.state, amount)).toEqual([16, 2_400.16]);
+  });
+
+  it('by one column: 1 file for that filter, all files for the other', () => {
+    const { state } = zOrder('amount');
+    expect(scanMs(state, amount)).toEqual([1, 150.01]);
+    expect(scanMs(state, customer)).toEqual([16, 2_400.16]);
+    expect(query(state).rows).toBe(8_000_000);
+  });
+
+  it('by two columns: 4 files for either filter', () => {
+    const { state } = zOrder('amount', 'customer_id');
+    expect(scanMs(state, amount)).toEqual([4, 600.04]);
+    expect(scanMs(state, customer)).toEqual([4, 600.04]);
+  });
+
+  it('covers the whole range, so no value falls between two files', () => {
+    const files = addsIn(zOrder('amount').state, 17).map((file) => statsOf(file));
+    expect(files[0]?.minValues['amount']).toBe(1);
+    expect(files.at(-1)?.maxValues['amount']).toBe(500);
+    files.slice(1).forEach((stats, index) => {
+      const gap = Number(stats?.minValues['amount']) - Number(files[index]?.maxValues['amount']);
+      expect(gap).toBeCloseTo(0.01, 6);
+    });
+  });
+
+  it('is not idempotent: it rewrites everything again', () => {
+    const { state, now } = zOrder('amount');
+    const again = runFrom(state, now, { type: 'optimize', zOrderBy: ['amount'] });
+    expect(event(again.events, 'optimized')).toMatchObject({ filesRemoved: 16, filesAdded: 16 });
+  });
+
+  it('refuses columns it cannot sort by', () => {
+    for (const zOrderBy of [['order_date'], ['nope'], ['amount', 'amount'], ['amount', 'order_id', 'customer_id']]) {
+      expect(runFrom(base.state, base.now, { type: 'optimize', zOrderBy }).events[0]).toMatchObject({ code: 'INVALID_COLUMN' });
+    }
+  });
+});

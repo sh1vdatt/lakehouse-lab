@@ -89,6 +89,7 @@ function parseStats(text: string | undefined): FileStats | null {
       minValues: raw.minValues ?? {},
       maxValues: raw.maxValues ?? {},
       nullCount: raw.nullCount ?? {},
+      ...(raw.tightBounds === undefined ? {} : { tightBounds: raw.tightBounds }),
     };
   } catch {
     return null;

@@ -22,8 +22,12 @@ function describe(event: EngineEvent, commits: number): string[] {
       const late = event.commitsOvertaken > 0 ? ' Another commit got in first, without a conflict.' : '';
       return [`Version ${event.version} committed. ${formatCount(event.addedPaths.length, 'file')} added${removed}.${late}`];
     }
-    case 'readCompleted':
-      return [`Query on version ${event.version}: ${formatCount(event.filesScanned, 'file')} opened, ${formatMs(event.cost.totalMs)} (simulated).`];
+    case 'readCompleted': {
+      const skipped = event.filesSkipped > 0 ? `, ${event.filesSkipped.toLocaleString('en')} skipped` : '';
+      return [
+        `Query on version ${event.version}: ${formatCount(event.filesScanned, 'file')} opened${skipped}, ${formatMs(event.cost.totalMs)} (simulated).`,
+      ];
+    }
     case 'nothingToOptimize':
       return ['Nothing to optimize, so no new version was made.'];
     case 'rowsChanged':

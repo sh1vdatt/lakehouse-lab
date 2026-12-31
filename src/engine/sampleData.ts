@@ -14,6 +14,14 @@ export const SCHEMA_STRING = JSON.stringify({
   ],
 });
 
+/** Columns with a number in them, and the smallest step between two values. */
+export const NUMBER_COLUMNS = { order_id: 1, customer_id: 1, amount: 0.01 } as const;
+export type NumberColumn = keyof typeof NUMBER_COLUMNS;
+
+export function isNumberColumn(column: string): column is NumberColumn {
+  return Object.hasOwn(NUMBER_COLUMNS, column);
+}
+
 export const FULL_RANGE = {
   customer_id: { min: 1, max: 100_000 },
   amount: { min: 1, max: 500 },
@@ -22,6 +30,10 @@ export const FULL_RANGE = {
 // Simulated size: a fixed cost per file (footer and metadata) plus a cost per row.
 export const SIMULATED_BYTES_PER_FILE = 1_000;
 const SIMULATED_BYTES_PER_ROW = { min: 18, max: 22 };
+
+export function dateText(at: number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
 
 export function makeAddFile(
   random: Random,
@@ -35,7 +47,7 @@ export function makeAddFile(
   },
 ): AddFile {
   const { index, firstOrderId, rows, at } = input;
-  const orderDate = new Date(at).toISOString().slice(0, 10);
+  const orderDate = dateText(at);
   const amount = range(random, rows, [100, 5_000], [100, 50_000]);
   const customer = range(random, rows, [1, 1_000], [1, 100_000]);
   const isFull = input.fullRange === true && rows > 1;

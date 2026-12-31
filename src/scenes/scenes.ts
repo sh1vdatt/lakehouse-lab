@@ -1,5 +1,5 @@
 import { storageTotals } from '../engine/inspect';
-import { load, loadMany, TOTAL_ROWS } from './controls';
+import { load, loadMany, raceTable, TOTAL_ROWS } from './controls';
 import { formatBytes, formatCount, formatMs, formatRows, formatTimes } from './format';
 import type { Scene } from './types';
 import { act, advanceDays, lastEvent, mapTables, newTable, runQuery, tableAt, viewVersion } from './world';
@@ -324,7 +324,122 @@ const vacuum: Scene = {
   ],
 };
 
-export const SCENES: readonly Scene[] = [parquet, firstWrite, smallFiles, optimize, vacuum];
+const batch = { ...load(TOTAL_ROWS), firstOrderId: 1 };
+const nightly = (version: number, firstOrderId = 1) => ({ ...batch, firstOrderId, txn: { appId: 'nightly-orders', version } });
+
+const crash: Scene = {
+  number: 6,
+  title: 'Spark dies mid-write',
+  summary: 'Orphan files, a blind retry, and a safe retry.',
+  tradeOff: 'A safe retry needs a stable job id and version. Reuse one for new data, and that data is silently dropped.',
+  start: () => ({ tables: [newTable('orders', 'orders')] }),
+  steps: [
+    {
+      title: 'The job writes its files',
+      text: ['A nightly job loads 1,000,000 orders in 5 files. Its files reach storage first.'],
+      action: {
+        label: 'Start the job',
+        run: only((table) =>
+          act(table, { type: 'beginWrite', id: 'job', write: { kind: 'append', fileCount: 5, rowsPerFile: 200_000, bytesPerRow: 20, fullRange: true } }),
+        ),
+      },
+    },
+    {
+      title: 'Then it dies',
+      text: ['The machine is lost before the commit.'],
+      question: {
+        prompt: 'What does a reader see?',
+        options: ['A damaged table', 'Some of the new rows', 'The table as it was'],
+        answer: 2,
+        why: 'No commit, no change. The files that were left behind are called orphans.',
+      },
+      action: {
+        label: 'Crash',
+        run: only((table) => runQuery(act(table, { type: 'crashWrite', id: 'job' }))),
+        result: (world) => [
+          `The reader sees ${formatRows(tableAt(world).read?.rows ?? 0)}, which is correct. But ${storage(tableAt(world))} of orphan files stay in storage until VACUUM finds them, after 7 days.`,
+        ],
+      },
+    },
+    {
+      title: 'A worse crash',
+      text: ['The job runs again and commits. Then it dies before it can report success. The scheduler sees a failed job, so it runs the same load again.'],
+      action: {
+        label: 'Load, lose the reply, load again',
+        run: only((table) => runQuery(act(table, batch, batch))),
+        result: (world) => [`The table now has ${formatRows(tableAt(world).read?.rows ?? 0)}. Every order is in there twice.`],
+      },
+    },
+    {
+      title: 'The safe way',
+      text: [
+        'Start over with an empty table. This time the job sends an id and a version with its data: "nightly-orders", version 1.',
+        'Delta stores them in the same commit as the data.',
+      ],
+      action: {
+        label: 'Load, lose the reply, load again',
+        run: () => ({ tables: [runQuery(act(newTable('orders', 'orders'), nightly(1), nightly(1)))] }),
+        result: (world) => [
+          `Exactly ${formatRows(tableAt(world).read?.rows ?? 0)}. The second run found version 1 in the log and skipped its write.`,
+        ],
+      },
+    },
+    {
+      title: 'The new risk',
+      text: ['The next night there are 1,000,000 new orders. But someone forgot to raise the version, so the job sends "nightly-orders", version 1 again.'],
+      question: {
+        prompt: 'What happens to the new orders?',
+        options: ['They are added', 'The job fails with an error', 'They are dropped without an error'],
+        answer: 2,
+        why: 'Delta compares only the id and the version. It never looks at the data.',
+      },
+      action: {
+        label: 'Load the new orders',
+        run: only((table) => runQuery(act(table, nightly(1, TOTAL_ROWS + 1)))),
+        result: (world) => [`Still ${formatRows(tableAt(world).read?.rows ?? 0)}. The new orders are missing, and the job looks fine.`],
+      },
+    },
+  ],
+};
+
+const collide: Scene = {
+  number: 7,
+  title: 'Two writers collide',
+  summary: 'Two jobs write at the same time. Who wins, and who has to start over?',
+  tradeOff: 'Big, slow rewrites are easy to schedule, but more likely to lose a race and waste all their work.',
+  start: () => ({ tables: [raceTable()] }),
+  steps: [
+    {
+      title: 'Nobody takes a lock',
+      text: [
+        'Both writers read version 4, write their files, and try to commit. The first one becomes version 5.',
+        'The second one must then check: did version 5 change anything I relied on?',
+      ],
+    },
+    {
+      title: 'Predict the result',
+      text: ['Pick two jobs. The first one commits first. Does the second one still get in?'],
+      control: 'race',
+    },
+    {
+      title: 'The pattern',
+      text: [
+        'An append reads nothing, so it never loses. OPTIMIZE loses only if a file it read is gone.',
+        'UPDATE and DELETE are the fragile ones. On a table without partitions, open-source Delta fails them when the winner added any rewritten file, even one they never touched.',
+        'A plain append is the exception: it does not make them fail, with the default settings.',
+      ],
+    },
+    {
+      title: 'What losing costs',
+      text: [
+        'The loser already wrote all its files. They are now orphans, and the work must be done again.',
+        'So keep rewrites short, or run them when nobody else writes. Partitions help too, when the jobs touch different ones. Databricks can also check conflicts row by row, which this lab does not model.',
+      ],
+    },
+  ],
+};
+
+export const SCENES: readonly Scene[] = [parquet, firstWrite, smallFiles, optimize, vacuum, crash, collide];
 
 export function findScene(number: number): Scene | undefined {
   return SCENES.find((scene) => scene.number === number);

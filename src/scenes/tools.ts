@@ -6,7 +6,7 @@ import type { TableWorld } from './world';
 
 export type Tool = {
   readonly label: string;
-  readonly group: 'Load' | 'Query' | 'Maintain' | 'Time';
+  readonly group: 'Load' | 'Query' | 'Maintain' | 'Change' | 'Time';
   readonly run: (table: TableWorld) => TableWorld;
 };
 
@@ -17,6 +17,18 @@ export const TOOLS = {
   optimize: { label: 'OPTIMIZE', group: 'Maintain', run: (table) => act(table, { type: 'optimize' }) },
   vacuumDryRun: { label: 'VACUUM (dry run)', group: 'Maintain', run: (table) => act(table, { type: 'vacuum', dryRun: true }) },
   vacuum: { label: 'VACUUM', group: 'Maintain', run: (table) => act(table, { type: 'vacuum' }) },
+  deleteRows: { label: 'DELETE orders 1 to 1,000', group: 'Change', run: (table) => act(table, { type: 'delete', filter: { column: 'order_id', min: 1, max: 1_000 } }) },
+  updateRows: { label: 'UPDATE orders 5,000 to 6,000', group: 'Change', run: (table) => act(table, { type: 'update', filter: { column: 'order_id', min: 5_000, max: 6_000 } }) },
+  crash: {
+    label: 'Load, but crash before the commit',
+    group: 'Change',
+    run: (table) =>
+      act(
+        table,
+        { type: 'beginWrite', id: 'job', write: { kind: 'append', fileCount: 5, rowsPerFile: 200_000, bytesPerRow: 20, fullRange: true } },
+        { type: 'crashWrite', id: 'job' },
+      ),
+  },
   advanceDay: { label: 'Advance 1 day', group: 'Time', run: (table) => advanceDays(table, 1) },
   advanceWeek: { label: 'Advance 8 days', group: 'Time', run: (table) => advanceDays(table, 8) },
 } as const satisfies Record<string, Tool>;
@@ -25,5 +37,5 @@ export type ToolId = keyof typeof TOOLS;
 
 export const FREE_PLAY_TOOLS: readonly ToolId[] = [
   'loadOne', 'loadMany', 'query', 'optimize', 'vacuumDryRun', 'vacuum',
-  'advanceDay', 'advanceWeek',
+  'deleteRows', 'updateRows', 'crash', 'advanceDay', 'advanceWeek',
 ];

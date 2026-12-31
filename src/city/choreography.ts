@@ -29,10 +29,16 @@ export const EVENT_HANDLING: Readonly<Record<EngineEvent['type'], 'animated' | '
   checkpointWritten: 'ignored',
   // Numbers about a commit that is already animated.
   optimized: 'ignored',
+  rowsChanged: 'ignored',
   // Nothing in the town changes.
   nothingToOptimize: 'ignored',
+  nothingToChange: 'ignored',
+  writeSkipped: 'ignored',
   writeStarted: 'ignored',
   error: 'ignored',
+  // The buildings switch to scaffolding. The status line explains why.
+  writeCrashed: 'ignored',
+  conflict: 'ignored',
 };
 
 const ARRIVE_MS = 700;

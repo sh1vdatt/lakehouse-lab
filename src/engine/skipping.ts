@@ -31,3 +31,7 @@ function isLess(a: string | number, b: string | number): boolean {
   if (typeof a === 'string' && typeof b === 'string') return a < b;
   return false;
 }
+
+export function describeFilter({ column, min, max }: Filter): string {
+  return min === max ? `${column} = ${min}` : `${column} BETWEEN ${min} AND ${max}`;
+}

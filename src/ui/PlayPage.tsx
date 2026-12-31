@@ -5,7 +5,7 @@ import { newTable, setBlockTimeTravel } from '../scenes/world';
 import type { TableWorld, World } from '../scenes/world';
 import { Stage } from './Stage';
 
-const GROUPS: readonly Tool['group'][] = ['Load', 'Query', 'Maintain', 'Time'];
+const GROUPS: readonly Tool['group'][] = ['Load', 'Query', 'Maintain', 'Change', 'Time'];
 const single = (table: TableWorld): World => ({ tables: [table] });
 
 function ToolButtons({ onRun }: { onRun: (run: Tool['run']) => void }) {

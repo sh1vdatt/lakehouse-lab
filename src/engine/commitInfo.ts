@@ -52,3 +52,13 @@ export function optimizeInfo(at: number): CommitInfo {
     isBlindAppend: false,
   };
 }
+
+/** The key is `predicate`. Spark's exact text for the expression is not reproduced. */
+export function changeInfo(at: number, operation: 'DELETE' | 'UPDATE', predicate: string): CommitInfo {
+  return {
+    timestamp: at,
+    operation,
+    operationParameters: { predicate: JSON.stringify([predicate]) },
+    isBlindAppend: false,
+  };
+}

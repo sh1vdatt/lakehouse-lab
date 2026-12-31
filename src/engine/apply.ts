@@ -1,4 +1,5 @@
 import { createTableInfo } from './commitInfo';
+import { findConflict } from './conflicts';
 import { queryCost } from './cost';
 import { commitFileName, commitTime, deletionVectorPath, replay, visibleRows } from './log';
 import { createRandom } from './random';
@@ -31,6 +32,7 @@ export function createInitialState(seed: number, settings: Partial<TableSettings
     checkpoints: [],
     openWrites: [],
     nextOrderId: 1,
+    removedRows: {},
   };
 }
 
@@ -43,6 +45,8 @@ export function apply(state: TableState, action: Action): ApplyResult {
   switch (action.type) {
     case 'append':
     case 'optimize':
+    case 'delete':
+    case 'update':
       return writeAndCommit(state, action);
     case 'read':
       return read(state, action);
@@ -52,6 +56,8 @@ export function apply(state: TableState, action: Action): ApplyResult {
       return beginWrite(state, action);
     case 'commitWrite':
       return commitWrite(state, action);
+    case 'crashWrite':
+      return crashWrite(state, action);
   }
 }
 
@@ -61,7 +67,7 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   }
   const random = createRandom(state.randomState);
   const configuration = tableProperties(state.settings);
-  return addCommit({ ...state, randomState: random.state() }, 'CREATE TABLE', [
+  return addCommit({ ...state, randomState: random.state() }, 'CREATE TABLE', 0, [
     { commitInfo: createTableInfo(action.at, configuration) },
     // Reader 1 and writer 2 is the protocol's own example, and needs no table features.
     // Fabric, Databricks and open-source Delta may choose other defaults.
@@ -84,7 +90,10 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
 }
 
 /** An ordinary write: the files reach storage, then one commit makes them visible. */
-function writeAndCommit(state: TableState, action: ActionOf<'append' | 'optimize'>): ApplyResult {
+function writeAndCommit(
+  state: TableState,
+  action: ActionOf<'append' | 'optimize' | 'delete' | 'update'>,
+): ApplyResult {
   const prepared = prepareWrite(state, toWriteInput(action), action.at);
   if (!prepared.ok) return { state, events: [prepared.event] };
   const { write, randomState, nextOrderId, summary } = prepared;
@@ -96,7 +105,7 @@ function writeAndCommit(state: TableState, action: ActionOf<'append' | 'optimize
   };
   // The commit file is the unit of atomicity, so readers see all of the files or none.
   // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries
-  const result = addCommit(withFiles, write.operation, write.actions);
+  const result = commitOpenWrite(withFiles, write);
   return { state: result.state, events: [...written(write), ...result.events, ...summary] };
 }
 
@@ -120,19 +129,56 @@ function beginWrite(state: TableState, action: ActionOf<'beginWrite'>): ApplyRes
   };
 }
 
-/** Makes the files of an earlier `beginWrite` visible, all at once. */
+/**
+ * Writers read, write files, then validate and commit. A write that finds no conflict
+ * with the commits that got in first simply takes the next version number.
+ * https://docs.delta.io/concurrency-control/
+ */
 function commitWrite(state: TableState, action: ActionOf<'commitWrite'>): ApplyResult {
   const write = state.openWrites.find(({ id }) => id === action.id);
-  if (write === undefined) {
-    return fail(state, 'WRITE_NOT_FOUND', `No write called "${action.id}" is running.`);
+  if (write === undefined) return writeNotFound(state, action.id);
+  const closed = closeWrite(state, action.id);
+  const conflict = findConflict(write, state.log);
+  if (conflict !== null) {
+    return {
+      state: closed,
+      events: [
+        { type: 'conflict', id: write.id, ...conflict, paths: write.files.map((file) => file.path) },
+      ],
+    };
   }
-  const closed = { ...state, openWrites: state.openWrites.filter(({ id }) => id !== write.id) };
-  return addCommit(closed, write.operation, write.actions.map((entry) => stamp(entry, action.at)));
+  return commitOpenWrite(closed, write, action.at);
+}
+
+function crashWrite(state: TableState, action: ActionOf<'crashWrite'>): ApplyResult {
+  const write = state.openWrites.find(({ id }) => id === action.id);
+  if (write === undefined) return writeNotFound(state, action.id);
+  return {
+    state: closeWrite(state, action.id),
+    events: [{ type: 'writeCrashed', id: write.id, paths: write.files.map((file) => file.path) }],
+  };
+}
+
+function closeWrite(state: TableState, id: string): TableState {
+  return { ...state, openWrites: state.openWrites.filter((write) => write.id !== id) };
+}
+
+function commitOpenWrite(state: TableState, write: Omit<OpenWrite, 'id'>, at?: number): ApplyResult {
+  const overtaken = (state.log.at(-1)?.version ?? -1) - write.readVersion;
+  const actions = at === undefined ? write.actions : write.actions.map((action) => stamp(action, at));
+  return addCommit(
+    { ...state, removedRows: { ...state.removedRows, ...write.removedRows } },
+    write.operation,
+    overtaken,
+    write.txn === undefined ? actions : [...actions, { txn: write.txn }],
+  );
 }
 
 /** A write that committed later than it started: the log carries the commit time. */
 function stamp(action: LogAction, at: number): LogAction {
-  return 'commitInfo' in action ? { commitInfo: { ...action.commitInfo, timestamp: at } } : action;
+  if ('commitInfo' in action) return { commitInfo: { ...action.commitInfo, timestamp: at } };
+  if ('remove' in action) return { remove: { ...action.remove, deletionTimestamp: at } };
+  return action;
 }
 
 /**
@@ -142,7 +188,12 @@ function stamp(action: LogAction, at: number): LogAction {
  * https://github.com/delta-io/delta/blob/v4.1.0/spark/src/main/scala/org/apache/spark/sql/delta/DeltaConfig.scala
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#checkpoints
  */
-function addCommit(state: TableState, operation: string, actions: readonly LogAction[]): ApplyResult {
+function addCommit(
+  state: TableState,
+  operation: string,
+  commitsOvertaken: number,
+  actions: readonly LogAction[],
+): ApplyResult {
   const version = (state.log.at(-1)?.version ?? -1) + 1;
   const commit: Commit = { version, fileName: commitFileName(version), actions };
   const hasCheckpoint = version > 0 && version % state.settings.checkpointInterval === 0;
@@ -160,6 +211,7 @@ function addCommit(state: TableState, operation: string, actions: readonly LogAc
         operation,
         addedPaths: actions.flatMap((action) => ('add' in action ? [action.add.path] : [])),
         removedPaths: actions.flatMap((action) => ('remove' in action ? [action.remove.path] : [])),
+        commitsOvertaken,
       },
       ...(hasCheckpoint ? [{ type: 'checkpointWritten', version } as const] : []),
     ],
@@ -270,6 +322,10 @@ function vacuum(state: TableState, action: ActionOf<'vacuum'>): ApplyResult {
 
 function written(write: Pick<OpenWrite, 'files'>): EngineEvent[] {
   return write.files.map((file) => ({ type: 'fileWritten', file }));
+}
+
+function writeNotFound(state: TableState, id: string): ApplyResult {
+  return fail(state, 'WRITE_NOT_FOUND', `No write called "${id}" is running.`);
 }
 
 function fail(state: TableState, code: ErrorCode, message: string): ApplyResult {

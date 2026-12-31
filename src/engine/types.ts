@@ -60,6 +60,13 @@ export type Protocol = {
   readonly writerFeatures?: readonly string[];
 };
 
+/** https://github.com/delta-io/delta/blob/master/PROTOCOL.md#transaction-identifiers */
+export type Txn = {
+  readonly appId: string;
+  readonly version: number;
+  readonly lastUpdated?: number;
+};
+
 /** https://github.com/delta-io/delta/blob/master/PROTOCOL.md#change-metadata */
 export type Metadata = {
   readonly id: string;
@@ -84,7 +91,7 @@ export type CommitInfo = {
   readonly operation: string;
   /** Lists and maps are stored as JSON text, such as "[]". */
   readonly operationParameters: Readonly<Record<string, string | boolean | null>>;
-  /** True when the write only added files and read nothing. */
+  /** True when the write only added files and read nothing. Conflict checks use it. */
   readonly isBlindAppend?: boolean;
 };
 
@@ -92,6 +99,7 @@ export type LogAction =
   | { readonly commitInfo: CommitInfo }
   | { readonly protocol: Protocol }
   | { readonly metaData: Metadata }
+  | { readonly txn: Txn }
   | { readonly add: AddFile }
   | { readonly remove: RemoveFile };
 
@@ -139,10 +147,15 @@ export type TableSettings = {
 export type OpenWrite = {
   readonly id: string;
   readonly operation: string;
-  /** The latest version when the write began. */
+  /** The latest version when the write began. Later commits must be checked. */
   readonly readVersion: number;
+  readonly readPaths: readonly string[];
+  readonly isBlindAppend: boolean;
+  readonly changesData: boolean;
   readonly files: readonly DataFile[];
   readonly actions: readonly LogAction[];
+  readonly txn?: Txn;
+  readonly removedRows: Readonly<Record<string, readonly Filter[]>>;
 };
 
 export type TableState = {
@@ -159,6 +172,11 @@ export type TableState = {
   readonly openWrites: readonly OpenWrite[];
   /** The next `order_id` an append will use. */
   readonly nextOrderId: number;
+  /**
+   * Which filters have already deleted or moved rows out of a file, by path. The
+   * simulation keeps no rows, so it needs this to avoid deleting the same row twice.
+   */
+  readonly removedRows: Readonly<Record<string, readonly Filter[]>>;
 };
 
 export type AppendInput = {
@@ -168,11 +186,16 @@ export type AppendInput = {
   readonly bytesPerRow?: number;
   /** Gives every file the full value range of `amount` and `customer_id`. */
   readonly fullRange?: boolean;
+  /** Set it to load the same rows again, as a retry does. */
+  readonly firstOrderId?: number;
+  readonly txn?: { readonly appId: string; readonly version: number };
 };
 
 export type WriteInput =
   | ({ readonly kind: 'append' } & AppendInput)
-  | { readonly kind: 'optimize' };
+  | { readonly kind: 'optimize' }
+  | { readonly kind: 'delete'; readonly filter: Filter }
+  | { readonly kind: 'update'; readonly filter: Filter };
 
 type Timed = {
   /** The time of the action, in milliseconds since the Unix epoch. */
@@ -183,21 +206,23 @@ export type Action =
   | ({ readonly type: 'createTable'; readonly name: string } & Timed)
   | ({ readonly type: 'append' } & AppendInput & Timed)
   | ({ readonly type: 'optimize' } & Timed)
+  | ({ readonly type: 'delete'; readonly filter: Filter } & Timed)
+  | ({ readonly type: 'update'; readonly filter: Filter } & Timed)
   | ({ readonly type: 'read'; readonly version?: number; readonly filter?: Filter } & Timed)
   | ({ readonly type: 'vacuum'; readonly dryRun?: boolean } & Timed)
-  /**
-   * Puts the files in storage, but does not commit. Appends only: they read nothing, so
-   * no other commit can get in their way. Other writes would need a conflict check.
-   * https://docs.delta.io/concurrency-control/
-   */
-  | ({ readonly type: 'beginWrite'; readonly id: string; readonly write: Extract<WriteInput, { kind: 'append' }> } & Timed)
-  | ({ readonly type: 'commitWrite'; readonly id: string } & Timed);
+  /** Puts the files in storage, but does not commit. */
+  | ({ readonly type: 'beginWrite'; readonly id: string; readonly write: WriteInput } & Timed)
+  /** Checks for conflicts, then commits. */
+  | ({ readonly type: 'commitWrite'; readonly id: string } & Timed)
+  /** The job dies. Its files stay behind as orphans. */
+  | ({ readonly type: 'crashWrite'; readonly id: string } & Timed);
 
 export type ErrorCode =
   | 'TABLE_EXISTS'
   | 'TABLE_NOT_FOUND'
   | 'VERSION_NOT_FOUND'
   | 'INVALID_APPEND'
+  | 'INVALID_FILTER'
   | 'FILES_MISSING'
   | 'BEYOND_RETENTION'
   | 'WRITE_EXISTS'
@@ -229,6 +254,11 @@ export type ReadCompleted = {
   readonly cost: QueryCost;
 };
 
+export type ConflictName =
+  | 'ConcurrentAppendException'
+  | 'ConcurrentDeleteReadException'
+  | 'ConcurrentTransactionException';
+
 export type EngineEvent =
   | { readonly type: 'fileWritten'; readonly file: DataFile }
   | {
@@ -238,6 +268,8 @@ export type EngineEvent =
       readonly operation: string;
       readonly addedPaths: readonly string[];
       readonly removedPaths: readonly string[];
+      /** How many other commits got in first without conflicting. */
+      readonly commitsOvertaken: number;
     }
   | { readonly type: 'checkpointWritten'; readonly version: number }
   | ReadCompleted
@@ -251,12 +283,31 @@ export type EngineEvent =
     }
   | { readonly type: 'nothingToOptimize' }
   | {
+      readonly type: 'rowsChanged';
+      readonly operation: 'DELETE' | 'UPDATE';
+      readonly rows: number;
+      readonly filesTouched: number;
+      readonly bytesWritten: number;
+      readonly costMs: number;
+    }
+  | { readonly type: 'nothingToChange' }
+  | {
       readonly type: 'vacuumed';
       readonly dryRun: boolean;
       readonly paths: readonly string[];
       readonly bytes: number;
     }
+  | { readonly type: 'writeSkipped'; readonly appId: string; readonly version: number }
   | { readonly type: 'writeStarted'; readonly id: string; readonly readVersion: number }
+  | { readonly type: 'writeCrashed'; readonly id: string; readonly paths: readonly string[] }
+  | {
+      readonly type: 'conflict';
+      readonly id: string;
+      readonly name: ConflictName;
+      readonly winnerVersion: number;
+      readonly paths: readonly string[];
+      readonly message: string;
+    }
   | { readonly type: 'error'; readonly code: ErrorCode; readonly message: string };
 
 export type ApplyResult = {

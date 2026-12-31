@@ -1,8 +1,16 @@
-import { appendInfo, optimizeInfo } from './commitInfo';
+import { appendInfo, changeInfo, optimizeInfo } from './commitInfo';
 import { queryCost, rewriteCostMs } from './cost';
 import { replay, statsOf, visibleRows } from './log';
 import { createRandom } from './random';
-import { makeAddFile, makeFile, SIMULATED_BYTES_PER_FILE } from './sampleData';
+import {
+  dateText,
+  isNumberColumn,
+  makeAddFile,
+  makeFile,
+  NUMBER_COLUMNS,
+  SIMULATED_BYTES_PER_FILE,
+} from './sampleData';
+import { canSkip, describeFilter } from './skipping';
 import type {
   Action,
   AddFile,
@@ -10,7 +18,10 @@ import type {
   EngineEvent,
   ErrorCode,
   FileStats,
+  Filter,
+  LogAction,
   OpenWrite,
+  RemoveFile,
   TableState,
   WriteInput,
 } from './types';
@@ -48,6 +59,9 @@ export function prepareWrite(state: TableState, input: WriteInput, at: number): 
       return prepareAppend(state, input, at);
     case 'optimize':
       return prepareOptimize(state, at);
+    case 'delete':
+    case 'update':
+      return prepareChange(state, input, at);
   }
 }
 
@@ -56,7 +70,7 @@ function latestVersion(state: TableState): number {
 }
 
 function prepareAppend(state: TableState, input: WriteOf<'append'>, at: number): Prepared {
-  const { fileCount, rowsPerFile, bytesPerRow, fullRange } = input;
+  const { fileCount, rowsPerFile, bytesPerRow, fullRange, txn } = input;
   if (!isPositiveWhole(fileCount) || !isPositiveWhole(rowsPerFile)) {
     return failure(
       'INVALID_APPEND',
@@ -64,11 +78,23 @@ function prepareAppend(state: TableState, input: WriteOf<'append'>, at: number):
     );
   }
 
+  // Spark skips the whole write when the table has already recorded this application id
+  // with an equal or higher version. It does not look at the data.
+  // https://docs.delta.io/delta-batch/#idempotent-writes
+  // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#transaction-identifiers
+  if (txn !== undefined) {
+    const recorded = recordedTxnVersion(state, txn.appId);
+    if (recorded !== null && recorded >= txn.version) {
+      return { ok: false, event: { type: 'writeSkipped', appId: txn.appId, version: txn.version } };
+    }
+  }
+
   const random = createRandom(state.randomState);
+  const firstOrderId = input.firstOrderId ?? state.nextOrderId;
   const adds = Array.from({ length: fileCount }, (_, index) =>
     makeAddFile(random, {
       index,
-      firstOrderId: state.nextOrderId + index * rowsPerFile,
+      firstOrderId: firstOrderId + index * rowsPerFile,
       rows: rowsPerFile,
       at,
       ...(bytesPerRow === undefined ? {} : { bytesPerRow }),
@@ -81,13 +107,28 @@ function prepareAppend(state: TableState, input: WriteOf<'append'>, at: number):
     write: {
       operation: 'WRITE',
       readVersion: latestVersion(state),
+      readPaths: [],
+      isBlindAppend: true,
+      changesData: true,
       files: adds.map((add) => toDataFile(add, at)),
       actions: [{ commitInfo: appendInfo(at) }, ...adds.map((add) => ({ add }))],
+      ...(txn === undefined ? {} : { txn: { ...txn, lastUpdated: at } }),
+      removedRows: {},
     },
     randomState: random.state(),
-    nextOrderId: state.nextOrderId + fileCount * rowsPerFile,
+    nextOrderId: Math.max(state.nextOrderId, firstOrderId + fileCount * rowsPerFile),
     summary: [],
   };
+}
+
+/** The newest version recorded for an application, or null. */
+export function recordedTxnVersion(state: TableState, appId: string): number | null {
+  for (const commit of state.log.toReversed()) {
+    for (const action of commit.actions) {
+      if ('txn' in action && action.txn.appId === appId) return action.txn.version;
+    }
+  }
+  return null;
 }
 
 /**
@@ -107,10 +148,21 @@ function prepareOptimize(state: TableState, at: number): Prepared {
   if (bins.length === 0) return { ok: false, event: { type: 'nothingToOptimize' } };
 
   const old = bins.flat();
-  const adds = bins.map((bin, index) => {
-    const { dataBytes, stats } = mergeFiles(bin);
-    return makeFile(random, { index, size: SIMULATED_BYTES_PER_FILE + dataBytes, at, stats, dataChange: false });
-  });
+  const adds: AddFile[] = [];
+  const removedRows: Record<string, readonly Filter[]> = {};
+  for (const bin of bins) {
+    const merged = mergeFiles(bin);
+    const add = makeFile(random, {
+      index: adds.length,
+      size: SIMULATED_BYTES_PER_FILE + merged.dataBytes,
+      at,
+      stats: merged.stats,
+      dataChange: false,
+    });
+    adds.push(add);
+    const gone = bin.flatMap((file) => state.removedRows[file.path] ?? []);
+    if (gone.length > 0) removedRows[add.path] = gone;
+  }
 
   const bytesWritten = sum(adds, (add) => add.size);
   return {
@@ -118,12 +170,16 @@ function prepareOptimize(state: TableState, at: number): Prepared {
     write: {
       operation: 'OPTIMIZE',
       readVersion: latestVersion(state),
+      readPaths: old.map((file) => file.path),
+      isBlindAppend: false,
+      changesData: false,
       files: adds.map((add) => toDataFile(add, at)),
       actions: [
         { commitInfo: optimizeInfo(at) },
-        ...old.map(({ path }) => ({ remove: { path, dataChange: false, deletionTimestamp: at } })),
+        ...old.map((file) => ({ remove: toRemove(file, at, false) })),
         ...adds.map((add) => ({ add })),
       ],
+      removedRows,
     },
     randomState: random.state(),
     nextOrderId: state.nextOrderId,
@@ -179,9 +235,151 @@ function mergeFiles(files: readonly AddFile[]): Merged {
     }
   }
   return {
-    dataBytes: sum(files, (file) => Math.max(0, file.size - SIMULATED_BYTES_PER_FILE)),
+    dataBytes: sum(files, (file) => dataBytes(file, visibleRows(file))),
     stats: { numRecords: sum(files, visibleRows), minValues, maxValues, nullCount },
   };
+}
+
+/** Bytes that a number of the file's rows take up, without the fixed cost per file. */
+function dataBytes(file: AddFile, rows: number): number {
+  const physical = statsOf(file)?.numRecords ?? 0;
+  const bytes = Math.max(0, file.size - SIMULATED_BYTES_PER_FILE);
+  return physical === 0 ? bytes : Math.round((bytes * rows) / physical);
+}
+
+/**
+ * Every file that holds a matching row is read and rewritten in full (copy-on-write).
+ * That is the default in open-source Delta: https://docs.delta.io/delta-deletion-vectors/
+ */
+function prepareChange(state: TableState, input: WriteOf<'delete' | 'update'>, at: number): Prepared {
+  const { filter } = input;
+  const { column } = filter;
+  if (!isNumberColumn(column) || typeof filter.min !== 'number' || typeof filter.max !== 'number' || filter.min > filter.max) {
+    return failure(
+      'INVALID_FILTER',
+      `This simulation needs a number range on one of: ${Object.keys(NUMBER_COLUMNS).join(', ')}.`,
+    );
+  }
+
+  const operation = input.kind === 'delete' ? 'DELETE' : 'UPDATE';
+  const random = createRandom(state.randomState);
+  const candidates = replay(state.log, latestVersion(state)).filter((file) => !canSkip(file, filter));
+  const matches = countMatches(state, candidates, filter);
+
+  const removes: RemoveFile[] = [];
+  const adds: AddFile[] = [];
+  const removedRows: Record<string, readonly Filter[]> = {};
+  let rows = 0;
+
+  for (const { file, stats, matched } of matches) {
+    if (matched === 0) continue;
+    rows += matched;
+    removes.push(toRemove(file, at, true));
+    const rowsAfter = operation === 'DELETE' ? visibleRows(file) - matched : visibleRows(file);
+    if (rowsAfter === 0) continue;
+    const add = makeFile(random, {
+      index: adds.length,
+      size: SIMULATED_BYTES_PER_FILE + dataBytes(file, rowsAfter),
+      at,
+      stats: { ...(operation === 'DELETE' ? trimBounds(stats, filter) : touchDate(stats, at)), numRecords: rowsAfter },
+      dataChange: true,
+    });
+    adds.push(add);
+    const gone = state.removedRows[file.path] ?? [];
+    const known = operation === 'DELETE' ? [...gone, filter] : gone;
+    if (known.length > 0) removedRows[add.path] = known;
+  }
+  if (rows === 0) return { ok: false, event: { type: 'nothingToChange' } };
+
+  const bytesWritten = sum(adds, (add) => add.size);
+  return {
+    ok: true,
+    write: {
+      operation,
+      readVersion: latestVersion(state),
+      readPaths: candidates.map((file) => file.path),
+      isBlindAppend: false,
+      changesData: true,
+      files: adds.map((add) => toDataFile(add, at)),
+      actions: [
+        { commitInfo: changeInfo(at, operation, describeFilter(filter)) },
+        ...removes.map((remove): LogAction => ({ remove })),
+        ...adds.map((add): LogAction => ({ add })),
+      ],
+      removedRows,
+    },
+    randomState: random.state(),
+    nextOrderId: state.nextOrderId,
+    summary: [
+      {
+        type: 'rowsChanged',
+        operation,
+        rows,
+        filesTouched: removes.length,
+        bytesWritten,
+        costMs: rewriteCostMs(costOfReading(state, candidates), bytesWritten),
+      },
+    ],
+  };
+}
+
+/**
+ * INVENTED: rows are spread evenly over each file's range. Running totals are rounded,
+ * not each file, so small shares in many files still add up to whole rows.
+ */
+function countMatches(state: TableState, files: readonly AddFile[], filter: Filter) {
+  let exact = 0;
+  let counted = 0;
+  return files.flatMap((file) => {
+    const stats = statsOf(file);
+    const { column } = filter;
+    if (stats === null || !isNumberColumn(column)) return [];
+    const alreadyGone = (state.removedRows[file.path] ?? []).some(
+      (gone) => gone.column === column && gone.min <= filter.min && gone.max >= filter.max,
+    );
+    if (alreadyGone) return [];
+    const low = toUnits(column, stats.minValues[column]);
+    const high = toUnits(column, stats.maxValues[column]);
+    const overlap =
+      Math.min(high, toUnits(column, filter.max)) - Math.max(low, toUnits(column, filter.min)) + 1;
+    exact += (stats.numRecords * Math.max(0, overlap)) / (high - low + 1);
+    const matched = Math.min(visibleRows(file), Math.round(exact) - counted);
+    counted = Math.round(exact);
+    return [{ file, stats, matched }];
+  });
+}
+
+/** After a delete that covers one end of the range, the rewritten file starts or ends later. */
+function trimBounds(stats: FileStats, filter: Filter): FileStats {
+  const { column } = filter;
+  if (!isNumberColumn(column)) return stats;
+  const low = toUnits(column, stats.minValues[column]);
+  const high = toUnits(column, stats.maxValues[column]);
+  const from = toUnits(column, filter.min);
+  const to = toUnits(column, filter.max);
+  return withBounds(stats, column, from <= low && to < high ? to + 1 : low, to >= high && from > low ? from - 1 : high);
+}
+
+function withBounds(stats: FileStats, column: keyof typeof NUMBER_COLUMNS, low: number, high: number): FileStats {
+  return {
+    ...stats,
+    minValues: { ...stats.minValues, [column]: fromUnits(column, low) },
+    maxValues: { ...stats.maxValues, [column]: fromUnits(column, high) },
+  };
+}
+
+/** The sample UPDATE sets `order_date` to today. */
+function touchDate(stats: FileStats, at: number): FileStats {
+  return { ...stats, maxValues: { ...stats.maxValues, order_date: dateText(at) } };
+}
+
+/** Whole steps of the column, so 12.34 becomes 1234 and the sums stay exact. */
+function toUnits(column: keyof typeof NUMBER_COLUMNS, value: string | number | undefined): number {
+  return Math.round(Number(value ?? 0) / NUMBER_COLUMNS[column]);
+}
+
+function fromUnits(column: keyof typeof NUMBER_COLUMNS, units: number): number {
+  return column === 'amount' ? units / 100 : units;
 }
 
 /** Cost of reading some files at the latest version, log included. */
@@ -206,6 +404,10 @@ export function logWork(state: TableState, version: number) {
     usesCheckpoint: checkpointVersion !== null,
     commitsReplayed: checkpointVersion === null ? version + 1 : version - checkpointVersion,
   };
+}
+
+function toRemove(file: AddFile, at: number, dataChange: boolean): RemoveFile {
+  return { path: file.path, dataChange, deletionTimestamp: at };
 }
 
 function toDataFile({ path, size }: AddFile, at: number): DataFile {

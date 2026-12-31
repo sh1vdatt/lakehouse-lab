@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { planParquetRead, sampleParquetFile } from '../src/engine/parquet';
-import { tableWithLoads } from '../src/scenes/controls';
+import { race, RACE_WRITES, tableWithLoads } from '../src/scenes/controls';
+import type { RaceWrite } from '../src/scenes/controls';
 import { describeEvents } from '../src/scenes/describe';
 import { isStepDone, reduceScene, startScene } from '../src/scenes/runner';
 import type { SceneRun } from '../src/scenes/runner';
@@ -90,6 +91,11 @@ describe('what the scenes claim', () => {
     expect(tableAt(runs[3]?.world ?? { tables: [] }).error).toContain('50 are gone');
   });
 
+  it('scene 6: 0, then doubled, then exactly once, then silently dropped', () => {
+    const rows = playNumber(6).runs.map((run) => tableAt(run.world).read?.rows);
+    expect(rows.slice(1)).toEqual([0, 2_000_000, 1_000_000, 1_000_000]);
+  });
+
   it('scene 1: more row groups help a search and hurt a full read', () => {
     const [few, many] = [sampleParquetFile(5), sampleParquetFile(50)];
     const one = { min: 420_000, max: 420_000 };
@@ -105,6 +111,14 @@ describe('controls', () => {
   it('more loads always make the query slower', () => {
     const times = [1, 10, 50, 100, 200, 500].map((count) => tableWithLoads('t', 't', count).read?.cost.totalMs ?? 0);
     expect(times).toEqual(times.toSorted((a, b) => a - b));
+  });
+
+  it('every pair of writers ends in a commit or a conflict', () => {
+    const names = Object.keys(RACE_WRITES) as RaceWrite[];
+    const lost = names.flatMap((first) => names.filter((second) => race(first, second).isConflict).map((second) => `${first} > ${second}`));
+    expect(lost.filter((pair) => pair.endsWith('append') || pair.startsWith('append'))).toEqual([]);
+    expect(lost).toContain('deleteOne > deleteOther');
+    expect(lost).toContain('optimize > optimize');
   });
 
   it('every free play tool works in a row, and is described', () => {

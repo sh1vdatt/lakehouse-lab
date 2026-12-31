@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { LOAD_COUNTS, tableWithLoads, TOTAL_ROWS } from '../scenes/controls';
+import { LOAD_COUNTS, race, RACE_WRITES, tableWithLoads, TOTAL_ROWS } from '../scenes/controls';
+import type { RaceWrite } from '../scenes/controls';
 import { formatCount, formatRows } from '../scenes/format';
 import { currentStep, isStepDone, reduceScene, startScene } from '../scenes/runner';
 import type { RunnerAction, SceneRun } from '../scenes/runner';
@@ -57,6 +58,7 @@ export function ScenePage({ scene }: { scene: Scene }) {
             ))}
           </div>
           {step.control === 'loads' && <LoadsControl onChange={(world) => dispatch({ type: 'change', change: () => world })} />}
+          {step.control === 'race' && <RaceControl onChange={(world) => dispatch({ type: 'change', change: () => world })} />}
           {isLast && isDone && (
             <p className="trade-off">
               <strong>The trade-off:</strong> {scene.tradeOff}
@@ -147,6 +149,70 @@ function LoadsControl({ onChange }: { onChange: (world: World) => void }) {
           onChange({ tables: [tableWithLoads('one', 'One big load', 1), tableWithLoads('many', formatCount(loads, 'load'), loads)] });
         }}
       />
+    </div>
+  );
+}
+
+const RACE_NAMES = Object.keys(RACE_WRITES) as RaceWrite[];
+
+function RaceControl({ onChange }: { onChange: (world: World) => void }) {
+  const [first, setFirst] = useState<RaceWrite>('append');
+  const [second, setSecond] = useState<RaceWrite>('deleteOne');
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const [streak, setStreak] = useState({ right: 0, total: 0 });
+
+  const guess = (guessConflict: boolean) => {
+    const result = race(first, second);
+    const isRight = result.isConflict === guessConflict;
+    const { event } = result;
+    const why =
+      event.type === 'conflict'
+        ? `The second writer fails with ${event.name}. ${event.message} Its files are now orphans.`
+        : 'The second writer gets in as the next version. Nothing it read had changed.';
+    setOutcome(`${isRight ? 'Right.' : 'Not quite.'} ${why}`);
+    setStreak({ right: streak.right + (isRight ? 1 : 0), total: streak.total + 1 });
+    onChange(result.world);
+  };
+  const select = (id: string, label: string, value: RaceWrite, change: (name: RaceWrite) => void) => (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => {
+          change(event.target.value as RaceWrite);
+          setOutcome(null);
+        }}
+      >
+        {RACE_NAMES.map((name) => (
+          <option key={name} value={name}>
+            {RACE_WRITES[name].label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+  return (
+    <div className="control">
+      {select('first', 'Commits first', first, setFirst)}
+      {select('second', 'Commits second', second, setSecond)}
+      <p>Does the second one get in?</p>
+      <div className="step-buttons">
+        <button type="button" onClick={() => guess(false)}>
+          Yes, it commits
+        </button>
+        <button type="button" onClick={() => guess(true)}>
+          No, it fails
+        </button>
+      </div>
+      <p role="status" className="result">
+        {outcome}
+      </p>
+      {streak.total > 0 && (
+        <p className="note">
+          {streak.right} of {streak.total} right
+        </p>
+      )}
     </div>
   );
 }

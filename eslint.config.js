@@ -44,7 +44,7 @@ export default tseslint.config(
     // The town only draws. It gets its facts from src/engine/inspect.ts.
     files: ['src/city/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: ['**/engine/apply', '**/engine/writes', '**/engine/vacuum'] }],
+      'no-restricted-imports': ['error', { patterns: ['**/engine/apply', '**/engine/writes', '**/engine/vacuum', '**/engine/conflicts'] }],
     },
   },
 );

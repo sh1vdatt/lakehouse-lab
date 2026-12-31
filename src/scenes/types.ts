@@ -9,7 +9,7 @@ export type Question = {
 };
 
 /** Extra controls that a step can show. The UI draws them. The logic lives in `controls.ts`. */
-export type StepControl = 'loads' | 'parquet';
+export type StepControl = 'loads' | 'race' | 'parquet';
 
 export type SceneStep = {
   readonly title: string;

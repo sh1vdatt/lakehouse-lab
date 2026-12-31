@@ -1,5 +1,5 @@
 import type { EngineEvent } from '../engine/types';
-import { formatBytes, formatCount, formatMs } from './format';
+import { formatBytes, formatCount, formatMs, formatRows } from './format';
 
 /** One plain line about what just happened. Screen readers get it from the status line. */
 export function describeEvents(events: readonly EngineEvent[]): string {
@@ -19,12 +19,17 @@ function describe(event: EngineEvent, commits: number): string[] {
     case 'committed': {
       if (commits > 1) return [];
       const removed = event.removedPaths.length > 0 ? `, ${event.removedPaths.length.toLocaleString('en')} removed` : '';
-      return [`Version ${event.version} committed. ${formatCount(event.addedPaths.length, 'file')} added${removed}.`];
+      const late = event.commitsOvertaken > 0 ? ' Another commit got in first, without a conflict.' : '';
+      return [`Version ${event.version} committed. ${formatCount(event.addedPaths.length, 'file')} added${removed}.${late}`];
     }
     case 'readCompleted':
       return [`Query on version ${event.version}: ${formatCount(event.filesScanned, 'file')} opened, ${formatMs(event.cost.totalMs)} (simulated).`];
     case 'nothingToOptimize':
       return ['Nothing to optimize, so no new version was made.'];
+    case 'rowsChanged':
+      return [`${event.operation} changed ${formatRows(event.rows)} and wrote ${formatBytes(event.bytesWritten)}.`];
+    case 'nothingToChange':
+      return ['No row matches, so no new version was made.'];
     case 'vacuumed':
       if (event.paths.length === 0) return ['VACUUM found nothing old enough to delete.'];
       return [
@@ -32,6 +37,12 @@ function describe(event: EngineEvent, commits: number): string[] {
       ];
     case 'writeStarted':
       return ['The files are in storage, but nothing is committed yet.'];
+    case 'writeCrashed':
+      return [`The job crashed. ${formatCount(event.paths.length, 'file')} left behind as orphans.`];
+    case 'writeSkipped':
+      return [`Write skipped: "${event.appId}" version ${event.version} or higher is already in the log.`];
+    case 'conflict':
+      return [`Conflict (${event.name}). ${event.message} The write failed.`];
     case 'error':
       return [event.message];
     // The commit or the query line already covers these.

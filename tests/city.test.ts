@@ -73,8 +73,7 @@ describe('town layout', () => {
     expect(looks(small.state, 0)).toEqual(new Set(['dark']));
     const begun = runFrom(small.state, small.now, { type: 'beginWrite', id: 'a', write: { kind: 'append', fileCount: 1, rowsPerFile: 5 } });
     expect(looks(begun.state)).toEqual(new Set(['lit', 'unfinished']));
-    const orphan = { path: 'part-orphan.parquet', size: 999, createdAt: small.now };
-    expect(looks({ ...small.state, disk: [...small.state.disk, orphan] })).toEqual(new Set(['lit', 'scaffold']));
+    expect(looks(runFrom(begun.state, begun.now, { type: 'crashWrite', id: 'a' }).state)).toEqual(new Set(['lit', 'scaffold']));
   });
 
   it('marks posts with checkpoints and posts of versions that lost files', () => {
@@ -93,8 +92,8 @@ describe('choreography', () => {
   const [path] = optimized.state.disk.slice(-1).map((file) => file.path);
 
   it('lists every event as animated or ignored, and handles the animated ones', () => {
-    const begun = runFrom(small.state, small.now, { type: 'beginWrite', id: 'a', write: { kind: 'append', fileCount: 1, rowsPerFile: 1 } });
-    const all = [...small.events, ...optimized.events, ...vacuumed.events, ...begun.events, ...runFrom(small.state, 0, { type: 'read' }).events];
+    const crash = runFrom(small.state, small.now, { type: 'beginWrite', id: 'a', write: { kind: 'append', fileCount: 1, rowsPerFile: 1 } }, { type: 'crashWrite', id: 'a' });
+    const all = [...small.events, ...optimized.events, ...vacuumed.events, ...crash.events, ...runFrom(small.state, 0, { type: 'read' }).events];
     for (const event of all) {
       const steps = choreograph([event]).steps.length;
       expect(steps > 0).toBe(EVENT_HANDLING[event.type] === 'animated');

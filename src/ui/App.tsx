@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import { CHALLENGES } from '../scenes/challenges';
 import { findScene, SCENES } from '../scenes/scenes';
 import { ACCURACY } from './accuracy';
+import { Harbour } from './art/Harbour';
+import { Mark } from './art/Mark';
+import { SceneArt } from './art/SceneArt';
 import { AdvisorPage } from './AdvisorPage';
 import { useRoute } from './hooks';
 import { ImportPage } from './ImportPage';
@@ -20,23 +23,23 @@ const LINKS = [
 export function App() {
   const route = useRoute();
   const { title, page } = findPage(route);
-  const isFirst = useRef(true);
+  const lastRoute = useRef(route);
 
   useEffect(() => {
     document.title = title === null ? 'Lakehouse Lab' : `${title} | Lakehouse Lab`;
-    if (isFirst.current) {
-      isFirst.current = false;
-      return;
-    }
+    if (lastRoute.current === route) return;
+    lastRoute.current = route;
     window.scrollTo(0, 0);
-    document.getElementById('content')?.focus();
+    document.getElementById('content')?.focus({ preventScroll: true });
   }, [route, title]);
 
+  const isHome = title === null;
   const section = route === '' || route.startsWith('scene') ? '#/' : route.startsWith('challenge') ? '#/challenges' : `#/${route}`;
   return (
     <>
-      <header className="top">
+      <header className={isHome ? 'top home' : 'top'}>
         <a className="brand" href="#/">
+          <Mark />
           Lakehouse Lab
         </a>
         <nav aria-label="Main">
@@ -80,33 +83,43 @@ function findPage(route: string): { title: string | null; page: React.ReactNode 
 
 function HomePage() {
   return (
-    <main className="page narrow">
-      <h1>Break a Delta Lake table. Then fix it.</h1>
-      <p className="lead">See how the files, the transaction log and the query cost react together. Every fix costs something else.</p>
-      <a className="button primary large" href="#/scene/3">
-        Start with scene 3
-      </a>
-      <p className="note">It takes about two minutes, and needs no sign-up.</p>
-      <h2>All scenes</h2>
-      <ol className="cards">
-        {SCENES.map((scene) => (
-          <li key={scene.number}>
-            <a href={`#/scene/${scene.number}`}>
-              <strong>
-                {scene.number}. {scene.title}
-              </strong>
-              <span>{scene.summary}</span>
+    <main>
+      <section className="hero">
+        <div className="hero-text">
+          <h1>Break a Delta Lake table. Then fix it.</h1>
+          <p className="lead">See how the files, the transaction log and the query cost react together. Every fix costs something else.</p>
+          <p>
+            <a className="button primary large" href="#/scene/3">
+              Start with scene 3
             </a>
-          </li>
-        ))}
-      </ol>
+            <span className="note">It takes about two minutes.</span>
+          </p>
+        </div>
+        <Harbour />
+      </section>
+      <section className="under-water">
+        <h2>All scenes</h2>
+        <ol className="scene-list">
+          {SCENES.map((scene) => (
+            <li key={scene.number}>
+              <a href={`#/scene/${scene.number}`}>
+                <SceneArt number={scene.number} />
+                <strong>
+                  {scene.number}. {scene.title}
+                </strong>
+                <span>{scene.summary}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </section>
     </main>
   );
 }
 
 function AccuracyPage() {
   return (
-    <main className="page narrow">
+    <main className="page narrow prose">
       <h1>How accurate is this?</h1>
       {ACCURACY.map((section) => (
         <section key={section.title}>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COLORS } from '../src/city/materials';
+import { COLORS, PAINTS } from '../src/city/materials';
+import { PAINT_COUNT } from '../src/city/paint';
 
 const css = Object.values(import.meta.glob<string>('../src/ui/styles.css', { query: '?raw', import: 'default', eager: true }))[0] ?? '';
 const color = (name: string): string => {
@@ -21,20 +22,36 @@ function contrast(a: string, b: string): number {
   return (high + 0.05) / (low + 0.05);
 }
 
+const SURFACES = ['page', 'paper', 'sky', 'water', 'query-soft', 'danger-soft', 'deep'] as const;
+const FILLS = [
+  'active', 'active-cream', 'active-peach', 'active-blush', 'glow', 'roof-coral', 'roof-rose', 'roof-brick',
+  'stone', 'wood', 'removed', 'orphan', 'hill', 'land',
+] as const;
+
 describe('colours', () => {
-  it.each(['page', 'panel', 'raised'].flatMap((back) => ['text', 'muted', 'query', 'danger', 'active'].map((ink) => [ink, back] as const)))(
+  it.each(SURFACES.flatMap((back) => ['text', 'muted', 'query', 'danger'].map((ink) => [ink, back] as const)))(
     'text in --%s is readable on --%s (WCAG AA, 4.5)',
     (ink, back) => {
       expect(contrast(color(ink), color(back))).toBeGreaterThanOrEqual(4.5);
     },
   );
-  it.each(['active', 'query'])('dark text is readable on --%s', (back) => {
+  it.each(FILLS)('dark text is readable on --%s', (back) => {
     expect(contrast(color('ink'), color(back))).toBeGreaterThanOrEqual(4.5);
   });
-  it.each(['control', 'active', 'removed', 'orphan', 'cost-log', 'cost-open', 'cost-read', 'cost-marks'])('--%s stands out from the panel (WCAG AA, 3)', (name) => {
-    expect(contrast(color(name), color('panel'))).toBeGreaterThanOrEqual(3);
+  it('light text is readable on the main button', () => {
+    expect(contrast(color('paper'), color('ink'))).toBeGreaterThanOrEqual(4.5);
+  });
+  it.each(['ink', 'cost-log', 'cost-open', 'cost-read', 'cost-marks'])('--%s stands out from the paper (WCAG AA, 3)', (name) => {
+    expect(contrast(color(name), color('paper'))).toBeGreaterThanOrEqual(3);
   });
   it('the town and the page use the same colours', () => {
-    for (const name of ['active', 'removed', 'orphan', 'query', 'text', 'danger'] as const) expect(COLORS[name]).toBe(color(name));
+    for (const [name, value] of Object.entries(COLORS)) expect([name, color(name)]).toEqual([name, value]);
+    for (const [index, [wall, roof]] of PAINTS.entries()) {
+      const rule = new RegExp(`\\.block\\.${index === 0 ? 'active' : `paint-${index}`}[^{]*{([^}]*)}`).exec(css)?.[1] ?? '';
+      expect(color(/--wall: var\(--([a-z-]+)\)/.exec(rule)?.[1] ?? '')).toBe(wall);
+      // The last paint keeps the roof of the first one.
+      expect(color(/--roof: var\(--([a-z-]+)\)/.exec(rule)?.[1] ?? 'roof-coral')).toBe(roof);
+    }
+    expect(PAINTS).toHaveLength(PAINT_COUNT);
   });
 });

@@ -5,11 +5,12 @@ import { describeEvents } from '../scenes/describe';
 import { formatDate } from '../scenes/format';
 import { viewVersion } from '../scenes/world';
 import type { TableWorld, World } from '../scenes/world';
+import { Key } from './art/Keys';
 import { CommitDetails, Details, FileDetails } from './Details';
 import { FilesView } from './FilesView';
 import { hasWebGl, useMediaQuery } from './hooks';
 import { LogView } from './LogView';
-import { CostExplanation, QueryCard, StorageMeter } from './Meters';
+import { Bill, CostExplanation } from './Meters';
 
 const Town = lazy(() => import('../city/Town'));
 
@@ -113,9 +114,8 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
           </p>
         )}
 
-        <div id="stage-view" role="tabpanel" aria-labelledby={`tab-${current}`} className="view">
+        <div id="stage-view" role="tabpanel" aria-labelledby={`tab-${current}`} className={current === 'Town' ? 'view picture' : 'view'}>
           {current === 'Town' && (
-            <>
               <TownGuard onError={() => setTownBroken(true)}>
                 <Suspense fallback={<p className="town-loading">Loading the town…</p>}>
                   <Town
@@ -130,8 +130,6 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
                   />
                 </Suspense>
               </TownGuard>
-              <TownLegend />
-            </>
           )}
           {current !== 'Town' && (
             <div className={isPair ? 'pair' : undefined}>
@@ -160,6 +158,7 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
             </div>
           )}
         </div>
+        {current === 'Town' && <TownLegend />}
 
         {tables.map(({ table }) => (
           <p key={table.id} className={table.error === null ? 'status' : 'status bad'} role="status">
@@ -171,11 +170,10 @@ export function Stage({ world, onChange, isImported = false, showValues = true }
       </div>
 
       <div className="stage-side">
-        {tables.map(({ table }) => (
-          <QueryCard key={table.id} table={table} scaleMs={scaleMs} showTitle={isPair} />
+        {tables.map(({ table, facts }) => (
+          <Bill key={table.id} table={table} scaleMs={scaleMs} scaleBytes={scaleBytes} storage={isImported ? null : facts.storage} showTitle={isPair} />
         ))}
         <CostExplanation />
-        {!isImported && tables.map(({ table, facts }) => <StorageMeter key={table.id} storage={facts.storage} scaleBytes={scaleBytes} label={isPair ? table.label : null} />)}
       </div>
     </div>
   );
@@ -242,11 +240,12 @@ function SelectionDetails({ selection, world, isImported, showValues, onClose }:
 function TownLegend() {
   return (
     <ul className="town-legend">
-      <li><span className="key lit" aria-hidden="true" />Lit, with a roof: in this version</li>
-      <li><span className="key dark" aria-hidden="true" />Dark, flat top: not in this version</li>
-      <li><span className="key striped" aria-hidden="true" />Striped: orphan</li>
-      <li><span className="key outline" aria-hidden="true" />Outline: deleted</li>
-      <li>Posts on the pier are commits. Pavilions are checkpoints.</li>
+      <li><Key name="lit" />Lit: in this version</li>
+      <li><Key name="shut" />Grey and shut: not in it</li>
+      <li><Key name="orphan" />Striped: orphan</li>
+      <li><Key name="deleted" />Outline: deleted</li>
+      <li><Key name="post" />Post: a commit</li>
+      <li><Key name="checkpoint" />Lilac roof: a checkpoint</li>
     </ul>
   );
 }

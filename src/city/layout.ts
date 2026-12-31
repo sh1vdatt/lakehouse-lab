@@ -8,7 +8,7 @@ import type { FileFact, TableFacts } from '../engine/inspect';
 
 /** Floor area follows bytes: a 20 MB file is 9 units wide. */
 const SIDE_PER_SQRT_BYTE = 9 / Math.sqrt(20_001_000);
-const MIN_SIDE = 0.3;
+const MIN_SIDE = 0.7;
 const GAP = 0.35;
 /** One table alone gets longer rows, so big files do not pile up into a narrow strip. */
 const ROW_WIDTH_ALONE = 30;
@@ -19,10 +19,16 @@ const PIER_LENGTH = 16;
 const MAX_POST_GAP = 1.2;
 export const BUILDING_HEIGHT = 1.1;
 export const MAX_BUILDINGS = 2_000;
+/** A wide warehouse has several gables next to each other. */
+const BAY_WIDTH = 1.5;
+/** Free space around the town when the camera fits it. */
+const VIEW_MARGIN = 2;
 
 export type Plot = {
   /** The first file it stands for. */
   readonly key: string;
+  /** The place of that file in the table's list of files. */
+  readonly index: number;
   /** More than one only when the table has more files than the town can draw. */
   readonly files: readonly FileFact[];
   readonly x: number;
@@ -99,7 +105,7 @@ function placePlots(files: readonly FileFact[], perBuilding: number, left: numbe
       rowDepth = 0;
       x = 0;
     }
-    plots.push({ key: first.path, files: group, x: left + x + side / 2, z: rowFront - side / 2, side });
+    plots.push({ key: first.path, index, files: group, x: left + x + side / 2, z: rowFront - side / 2, side });
     x += side + GAP;
     rowDepth = Math.max(rowDepth, side);
   }
@@ -117,6 +123,63 @@ function boundsOf(districts: readonly District[]): Bounds {
     }
   }
   return bounds;
+}
+
+export function baysOf(plot: Plot): number {
+  return Math.max(1, Math.round(plot.side / BAY_WIDTH));
+}
+
+type Vector = readonly [x: number, y: number, z: number];
+export type View = { readonly target: Vector; readonly distance: number };
+
+/**
+ * Where a camera must stand to see everything inside the bounds, at any screen shape, with
+ * the town in the middle. `direction` points from the town to the camera and has length 1.
+ * `covered` is the share of the picture, from the top, that has buttons on it.
+ */
+export function fitView(bounds: Bounds, direction: Vector, fovDegrees: number, aspect: number, covered = 0): View {
+  const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const [dx, dy, dz] = direction;
+  const flat = Math.hypot(dx, dz);
+  const right: Vector = [dz / flat, 0, -dx / flat];
+  const up: Vector = [(-dx * dy) / flat, flat, (-dz * dy) / flat];
+  const tall = Math.tan((fovDegrees * Math.PI) / 360);
+
+  const corners: Vector[] = [];
+  for (const x of [bounds.minX - VIEW_MARGIN, bounds.maxX + VIEW_MARGIN]) {
+    for (const z of [bounds.minZ - VIEW_MARGIN, bounds.maxZ + VIEW_MARGIN]) {
+      for (const y of [0, BUILDING_HEIGHT + 1]) corners.push([x, y, z]);
+    }
+  }
+  // Seen from distance D, a corner is on screen when it is less than (D - depth) * slope away from the
+  // middle. `ahead` is the slope towards the right or the top, `behind` towards the left or the bottom.
+  const sides = { axis: right, ahead: tall * aspect, behind: tall * aspect };
+  const heights = { axis: up, ahead: tall * (1 - 2 * covered), behind: tall };
+  const closest = ({ axis, ahead, behind }: typeof sides) => {
+    const high = Math.max(...corners.map((corner) => dot(corner, axis) + dot(corner, direction) * ahead));
+    const low = Math.min(...corners.map((corner) => dot(corner, axis) - dot(corner, direction) * behind));
+    return (high - low) / (ahead + behind);
+  };
+  const distance = Math.max(closest(sides), closest(heights));
+
+  // Near things look bigger, so the middle on screen is not the middle of the land. Close in on it.
+  const middle = ({ axis, ahead, behind }: typeof sides) => {
+    const places = corners.map((corner) => dot(corner, axis));
+    let [low, high] = [Math.min(...places), Math.max(...places)];
+    for (let round = 0; round < 40; round++) {
+      const guess = (low + high) / 2;
+      const onScreen = corners.map((corner) => (dot(corner, axis) - guess) / (distance - dot(corner, direction)));
+      if (Math.max(...onScreen) + Math.min(...onScreen) > ahead - behind) low = guess;
+      else high = guess;
+    }
+    return (low + high) / 2;
+  };
+  const across = middle(sides);
+  const along = middle(heights);
+  // Slide the target along the line of sight until it lies on the ground.
+  const slide = (along * up[1]) / dy;
+  const target: Vector = [across * right[0] + along * up[0] - slide * dx, 0, across * right[2] + along * up[2] - slide * dz];
+  return { target, distance: distance + slide };
 }
 
 /** For an imported table: the size at which its biggest files are about 6 units wide. */

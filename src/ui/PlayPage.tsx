@@ -5,6 +5,7 @@ import { FREE_PLAY_TOOLS, TOOLS } from '../scenes/tools';
 import type { Tool, ToolId } from '../scenes/tools';
 import { newTable, setBlockTimeTravel } from '../scenes/world';
 import type { TableWorld, World } from '../scenes/world';
+import { SceneArt } from './art/SceneArt';
 import { Stage } from './Stage';
 
 const GROUPS: readonly Tool['group'][] = ['Load', 'Query', 'Maintain', 'Change', 'Time'];
@@ -73,6 +74,9 @@ export function PlayPage() {
   );
 }
 
+/** Each challenge borrows the picture of the scene with the same problem. */
+const PICTURES: Readonly<Record<string, number>> = { 'slow-with-history': 3, 'storage-bill': 5, 'two-filters': 8, 'failed-job': 6 };
+
 export function ChallengesPage() {
   return (
     <main className="page narrow">
@@ -82,6 +86,7 @@ export function ChallengesPage() {
         {CHALLENGES.map((challenge) => (
           <li key={challenge.id}>
             <a href={`#/challenge/${challenge.id}`}>
+              <SceneArt number={PICTURES[challenge.id] ?? 0} />
               <strong>{challenge.title}</strong>
               <span>{challenge.story[0]}</span>
             </a>
@@ -111,11 +116,14 @@ export function ChallengePage({ challenge }: { challenge: Challenge }) {
           <ul className="goals">
             {goals.map((goal) => (
               <li key={goal.label} className={goal.isMet ? 'met' : ''}>
+                <span className="pick" aria-hidden="true">
+                  {goal.isMet ? '✓' : ''}
+                </span>
                 <strong>
-                  {goal.isMet ? '✓ Met: ' : '○ Not met: '}
+                  {goal.isMet ? 'Met: ' : 'Not met: '}
                   {goal.label}
                 </strong>
-                <span>Now: {goal.now}</span>
+                <span className="now">Now: {goal.now}</span>
               </li>
             ))}
           </ul>

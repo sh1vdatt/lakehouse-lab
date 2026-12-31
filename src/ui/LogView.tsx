@@ -13,7 +13,7 @@ export function LogView({ facts, selectedVersion, onSelect }: Props) {
       <p className="note">Newest first. Select a commit to see what is in it.</p>
       <ol className="commits">
         {facts.commits.toReversed().map((commit) => (
-          <li key={commit.version}>
+          <li key={commit.version} className={commit.version === facts.version ? 'is-shown' : commit.hasCheckpoint ? 'has-checkpoint' : undefined}>
             <button
               type="button"
               className={`commit${commit.version > facts.version ? ' newer' : ''}`}

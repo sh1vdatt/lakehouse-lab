@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { choreograph, EVENT_HANDLING, FINAL_FRAME, frameAt, MAX_DURATION_MS } from '../src/city/choreography';
-import { layoutTown, lookOf, MAX_BUILDINGS, scaleFor, sideOf } from '../src/city/layout';
+import { baysOf, fitView, layoutTown, lookOf, MAX_BUILDINGS, scaleFor, sideOf } from '../src/city/layout';
+import { PAINT_COUNT, paintOf } from '../src/city/paint';
 import { tableFacts } from '../src/engine/inspect';
 import type { TableState } from '../src/engine/types';
 import { DAY, load, loads, runFrom, table } from './helpers';
@@ -85,6 +86,54 @@ describe('town layout', () => {
   it('scales an imported table so its biggest file is 6 units wide', () => {
     const facts = tableFacts(small.state);
     expect(sideOf(20_001_000, scaleFor(facts))).toBeCloseTo(6, 6);
+  });
+});
+
+describe('town drawing', () => {
+  it('gives a wide building more gables than a small one', () => {
+    const [big] = plots(table({}, load(1_000_000)).state);
+    const [shed] = plots(table({}, load(10_000)).state);
+    if (!big || !shed) throw new Error('No buildings');
+    expect(baysOf(shed)).toBe(1);
+    expect(baysOf(big)).toBe(6);
+  });
+
+  it('uses every paint, and never gives neighbours in a row of four the same one', () => {
+    const paints = Array.from({ length: 100 }, (_, index) => paintOf(index));
+    expect(new Set(paints).size).toBe(PAINT_COUNT);
+    for (const [index, paint] of paints.entries()) expect(paint === paints[index + 1] && paint === paints[index + 2]).toBe(false);
+  });
+
+  // Looks from the camera through every corner, the way Three.js does.
+  const down = (42 * Math.PI) / 180;
+  const turn = (10 * Math.PI) / 180;
+  const direction = [Math.sin(turn) * Math.cos(down), Math.sin(down), Math.cos(turn) * Math.cos(down)] as const;
+  const slope = Math.tan((32 * Math.PI) / 360);
+  const onScreen = (state: TableState, aspect: number, covered: number) => {
+    const { bounds } = town(state, state);
+    const { target, distance } = fitView(bounds, direction, 32, aspect, covered);
+    const [dx, dy, dz] = direction;
+    const flat = Math.hypot(dx, dz);
+    const places = [bounds.minX, bounds.maxX].flatMap((x) => [bounds.minZ, bounds.maxZ].map((z) => [x - target[0], 0, z - target[2]] as const));
+    return places.map(([x, y, z]) => {
+      const depth = distance - (x * dx + y * dy + z * dz);
+      return {
+        across: (x * dz - z * dx) / flat / (depth * slope * aspect),
+        along: (-x * dx * dy + y * flat * flat - z * dz * dy) / flat / (depth * slope),
+      };
+    });
+  };
+  it.each([[2.2, 0], [1.33, 0.15], [0.6, 0.1]])('fits the whole town on a screen with shape %s, below the buttons', (aspect, covered) => {
+    const places = onScreen(optimized.state, aspect, covered);
+    for (const { across, along } of places) {
+      expect(Math.abs(across)).toBeLessThanOrEqual(1);
+      expect(along).toBeGreaterThanOrEqual(-1);
+      expect(along).toBeLessThanOrEqual(1 - 2 * covered);
+    }
+    // One of the two directions is filled. Otherwise the camera could come closer.
+    const width = Math.max(...places.map(({ across }) => across)) - Math.min(...places.map(({ across }) => across));
+    const height = Math.max(...places.map(({ along }) => along)) - Math.min(...places.map(({ along }) => along));
+    expect(Math.max(width / 2, height / (2 - 2 * covered))).toBeGreaterThan(0.8);
   });
 });
 

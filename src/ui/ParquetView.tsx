@@ -55,27 +55,35 @@ export function ParquetView() {
         Reads {read.rowGroupsRead} of {groups} row groups, {formatBytes(read.bytes)} of {formatBytes(file.totalBytes)}, in {formatMs(read.ms)} (simulated).
       </p>
 
-      <div className="parquet-file" role="img" aria-label={`A file with ${groups} row groups and a footer. ${read.chunks.size} column chunks are read.`}>
-        <div className="parquet-row head">
-          <span />
-          {PARQUET_COLUMNS.map((column) => (
-            <span key={column}>{column}</span>
-          ))}
-        </div>
-        {file.rowGroups.map((group) => (
-          <div className="parquet-row" key={group.index}>
-            <span>Group {group.index + 1}</span>
-            {group.chunks.map((chunk) => {
-              const isRead = read.chunks.has(chunkKey(group.index, chunk.column));
-              return (
-                <span key={chunk.column} className={isRead ? 'chunk read' : 'chunk'}>
-                  {groups <= 10 ? `${isRead ? 'Read' : 'Skip'} ${formatBytes(chunk.bytes)}` : isRead ? 'Read' : ''}
-                </span>
-              );
-            })}
+      <div className="parquet-building" role="img" aria-label={`A file with ${groups} row groups and a footer. ${read.chunks.size} column chunks are read.`}>
+        <svg className="art parquet-roof" viewBox="0 0 400 60" preserveAspectRatio="none">
+          <path d="M12 60V46L200 8L388 46V60z" fill="var(--active-cream)" />
+          <path d="M1 46L200 3L399 46V55L200 13L1 55z" fill="var(--roof-coral)" />
+          <path className="ink" d="M12 60V53M388 60V53M1 46L200 3L399 46V55L200 13L1 55z" />
+        </svg>
+        <div className="parquet-file">
+          <div className="parquet-row head">
+            <span />
+            {PARQUET_COLUMNS.map((column) => (
+              <span key={column}>{column}</span>
+            ))}
           </div>
-        ))}
-        <div className="parquet-footer">Footer: {formatBytes(file.footerBytes)}. Always read first.</div>
+          {file.rowGroups.map((group) => (
+            <div className="parquet-row" key={group.index}>
+              <span>Group {group.index + 1}</span>
+              {group.chunks.map((chunk) => {
+                const isRead = read.chunks.has(chunkKey(group.index, chunk.column));
+                const hasRoom = groups <= 10;
+                return (
+                  <span key={chunk.column} className={isRead ? 'chunk read' : 'chunk'}>
+                    {isRead ? 'Read' : hasRoom && 'Skip'} {hasRoom && <span className="size">{formatBytes(chunk.bytes)}</span>}
+                  </span>
+                );
+              })}
+            </div>
+          ))}
+          <div className="parquet-footer">Footer: {formatBytes(file.footerBytes)}. Always read first.</div>
+        </div>
       </div>
       <p className="note">
         The file and its sizes are invented. Orders are sorted by order_id, which is why a search can skip row groups. The query costs in the other scenes do not use row groups.

@@ -13,41 +13,74 @@ const PARTS = [
   { key: 'deletionVectorMs', name: 'Apply deletion marks', className: 'part-marks' },
 ] as const satisfies readonly { key: keyof QueryCost; name: string; className: string }[];
 
-/** `scaleMs` is shared by all bars on screen, so their lengths can be compared. */
-export function QueryCard({ table, scaleMs, showTitle }: { table: TableWorld; scaleMs: number; showTitle: boolean }) {
-  const { read, previousRead, filter, isReadStale } = table;
+type BillProps = {
+  table: TableWorld;
+  /** Shared by all bills on screen, so their bars can be compared. */
+  scaleMs: number;
+  scaleBytes: number;
+  /** Null for an imported table: the log does not say what is still on disk. */
+  storage: StorageTotals | null;
+  showTitle: boolean;
+};
+
+/** What a table costs right now: time per query, and storage. A fix often moves cost from one to the other. */
+export function Bill({ table, scaleMs, scaleBytes, storage, showTitle }: BillProps) {
+  const Heading = showTitle ? 'h4' : 'h3';
   return (
-    <section className="card" aria-label={`Query cost, ${table.label}`}>
-      <h3>{showTitle ? table.label : 'Query cost'}</h3>
-      {read === null ? (
-        <p className="note">{previousRead && table.error ? 'The last query failed.' : 'No query yet.'}</p>
-      ) : (
-        <>
-          <p className="big">
-            {formatMs(read.cost.totalMs)} <small>simulated</small>
-          </p>
-          <CostBar read={read} scaleMs={scaleMs} />
-          <table className="legend">
-            <tbody>
-              {PARTS.filter(({ key }) => key !== 'deletionVectorMs' || read.cost[key] > 0).map(({ key, name, className }) => (
-                <tr key={key}>
-                  <th scope="row">
-                    <span className={`swatch ${className}`} aria-hidden="true" />
-                    {name}
-                  </th>
-                  <td>{formatMs(read.cost[key])}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="note">
-            Version {read.version}, {filter ? describeFilter(filter) : 'all rows'}. {read.filesScanned.toLocaleString('en')} opened, {read.filesSkipped.toLocaleString('en')} skipped, {formatBytes(read.bytesRead)} read. The table has {formatRows(read.rows)}.
-          </p>
-          {isReadStale && <p className="stale">The table has changed since this query.</p>}
-          {previousRead && !isReadStale && <p className="note">Query before this one: {formatMs(previousRead.cost.totalMs)}.</p>}
-        </>
-      )}
+    <section className="bill" aria-label={showTitle ? `Costs, ${table.label}` : 'Costs'}>
+      <div className="bill-paper">
+        {showTitle && <h3>{table.label}</h3>}
+        <div className="bill-part">
+          <Heading>Query cost</Heading>
+          <QueryLines table={table} scaleMs={scaleMs} />
+        </div>
+        {storage !== null && (
+          <div className="bill-part">
+            <Heading>Storage</Heading>
+            <StorageLines storage={storage} scaleBytes={scaleBytes} />
+          </div>
+        )}
+      </div>
     </section>
+  );
+}
+
+function Line({ name, className, value }: { name: string; className: string; value: string }) {
+  return (
+    <tr>
+      <th scope="row">
+        <span className="line-name">
+          <span className={`swatch ${className}`} aria-hidden="true" />
+          {name}
+        </span>
+      </th>
+      <td>{value}</td>
+    </tr>
+  );
+}
+
+function QueryLines({ table, scaleMs }: { table: TableWorld; scaleMs: number }) {
+  const { read, previousRead, filter, isReadStale } = table;
+  if (read === null) return <p className="note">{previousRead && table.error ? 'The last query failed.' : 'No query yet.'}</p>;
+  return (
+    <>
+      <p className="big">
+        {formatMs(read.cost.totalMs)} <small>simulated</small>
+      </p>
+      <CostBar read={read} scaleMs={scaleMs} />
+      <table className="lines">
+        <tbody>
+          {PARTS.filter(({ key }) => key !== 'deletionVectorMs' || read.cost[key] > 0).map(({ key, name, className }) => (
+            <Line key={key} name={name} className={className} value={formatMs(read.cost[key])} />
+          ))}
+        </tbody>
+      </table>
+      <p className="note">
+        Version {read.version}, {filter ? describeFilter(filter) : 'all rows'}. {read.filesScanned.toLocaleString('en')} opened, {read.filesSkipped.toLocaleString('en')} skipped, {formatBytes(read.bytesRead)} read. The table has {formatRows(read.rows)}.
+      </p>
+      {isReadStale && <p className="stale">The table has changed since this query.</p>}
+      {previousRead && !isReadStale && <p className="note">Query before this one: {formatMs(previousRead.cost.totalMs)}.</p>}
+    </>
   );
 }
 
@@ -63,11 +96,10 @@ function CostBar({ read, scaleMs }: { read: ReadCompleted; scaleMs: number }) {
   );
 }
 
-export function StorageMeter({ storage, scaleBytes, label }: { storage: StorageTotals; scaleBytes: number; label: string | null }) {
+function StorageLines({ storage, scaleBytes }: { storage: StorageTotals; scaleBytes: number }) {
   const share = (bytes: number) => `${(bytes / Math.max(1, scaleBytes)) * 100}%`;
   return (
-    <section className="card" aria-label={label === null ? 'Storage' : `Storage, ${label}`}>
-      <h3>{label === null ? 'Storage' : `Storage: ${label}`}</h3>
+    <>
       <p className="big">
         {formatBytes(storage.bytes)} <small>simulated</small>
       </p>
@@ -75,25 +107,13 @@ export function StorageMeter({ storage, scaleBytes, label }: { storage: StorageT
         {storage.activeBytes > 0 && <span className="part-active" style={{ width: share(storage.activeBytes) }} />}
         {storage.otherBytes > 0 && <span className="part-removed" style={{ width: share(storage.otherBytes) }} />}
       </div>
-      <table className="legend">
+      <table className="lines">
         <tbody>
-          <tr>
-            <th scope="row">
-              <span className="swatch part-active" aria-hidden="true" />
-              Used by the latest version
-            </th>
-            <td>{formatBytes(storage.activeBytes)}</td>
-          </tr>
-          <tr>
-            <th scope="row">
-              <span className="swatch part-removed" aria-hidden="true" />
-              Not used, but still stored
-            </th>
-            <td>{formatBytes(storage.otherBytes)}</td>
-          </tr>
+          <Line name="In the latest version" className="part-active" value={formatBytes(storage.activeBytes)} />
+          <Line name="Out of use, still stored" className="part-removed" value={formatBytes(storage.otherBytes)} />
         </tbody>
       </table>
-    </section>
+    </>
   );
 }
 

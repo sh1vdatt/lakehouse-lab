@@ -1,10 +1,11 @@
+import { paintOf } from '../city/paint';
 import type { FileFact, TableFacts } from '../engine/inspect';
 import { formatBytes, formatCount } from '../scenes/format';
 import { KIND_LABELS, kindOf } from './fileText';
 import type { FileKind } from './fileText';
 
 // Block area follows bytes on a fixed scale. The smallest blocks still fit a label.
-const MIN_SIDE_PX = 52;
+const MIN_SIDE_PX = 56;
 const MAX_SIDE_PX = 260;
 const BYTES_AT_MIN_SIDE = 1_000_000;
 const MAX_BLOCKS = 2_000;
@@ -78,7 +79,7 @@ function Block({
   return (
     <button
       type="button"
-      className={`block ${kind}${isHighlighted ? ' highlighted' : ''}`}
+      className={`block ${kind} paint-${paintOf(number - 1)}${isHighlighted ? ' highlighted' : ''}`}
       style={{ width: side, height: side }}
       aria-pressed={isSelected}
       aria-label={`${what} ${number}, ${KIND_LABELS[kind]}, ${formatBytes(file.size)} simulated${mark ? `, ${mark.toLowerCase()} by the last query` : ''}`}

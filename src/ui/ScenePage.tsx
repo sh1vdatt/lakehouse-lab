@@ -7,6 +7,7 @@ import type { RunnerAction, SceneRun } from '../scenes/runner';
 import { SCENES } from '../scenes/scenes';
 import type { Question, Scene } from '../scenes/types';
 import type { World } from '../scenes/world';
+import { PriceTag } from './art/PriceTag';
 import { ParquetView } from './ParquetView';
 import { Stage } from './Stage';
 
@@ -14,7 +15,7 @@ export function ScenePage({ scene }: { scene: Scene }) {
   const [run, dispatch] = useReducer((state: SceneRun, action: RunnerAction) => reduceScene(scene, state, action), scene, startScene);
   const step = currentStep(scene, run);
   const heading = useRef<HTMLHeadingElement>(null);
-  const isFirstStep = useRef(true);
+  const lastIndex = useRef(run.index);
   const isLast = run.index === scene.steps.length - 1;
   const isDone = isStepDone(step, run);
   const text = typeof step.text === 'function' ? step.text(run.entries.at(-1) ?? run.world) : step.text;
@@ -24,8 +25,9 @@ export function ScenePage({ scene }: { scene: Scene }) {
 
   // Keyboard and screen reader users start each step at its heading.
   useEffect(() => {
-    if (isFirstStep.current) isFirstStep.current = false;
-    else heading.current?.focus();
+    if (lastIndex.current === run.index) return;
+    lastIndex.current = run.index;
+    heading.current?.focus();
   }, [run.index]);
 
   return (
@@ -35,8 +37,15 @@ export function ScenePage({ scene }: { scene: Scene }) {
       </h1>
       <div className="scene">
         <section className="step" aria-label="Guide">
-          <p className="note">
-            Step {run.index + 1} of {scene.steps.length}
+          <p className="progress">
+            <span>
+              Step {run.index + 1} of {scene.steps.length}
+            </span>
+            <span className="posts" aria-hidden="true">
+              {scene.steps.map(({ title }, index) => (
+                <span key={title} className={index < run.index ? 'done' : index === run.index ? 'now' : ''} />
+              ))}
+            </span>
           </p>
           <h2 ref={heading} tabIndex={-1}>
             {step.title}
@@ -60,9 +69,12 @@ export function ScenePage({ scene }: { scene: Scene }) {
           {step.control === 'loads' && <LoadsControl onChange={(world) => dispatch({ type: 'change', change: () => world })} />}
           {step.control === 'race' && <RaceControl onChange={(world) => dispatch({ type: 'change', change: () => world })} />}
           {isLast && isDone && (
-            <p className="trade-off">
-              <strong>The trade-off:</strong> {scene.tradeOff}
-            </p>
+            <div className="trade-off">
+              <PriceTag />
+              <p>
+                <strong>The trade-off:</strong> {scene.tradeOff}
+              </p>
+            </div>
           )}
           <div className="step-buttons">
             <button type="button" disabled={run.index === 0} onClick={() => dispatch({ type: 'back' })}>
@@ -110,9 +122,8 @@ function QuestionBox({ question, answer, onAnswer }: { question: Question; answe
             aria-disabled={answer !== null}
             onClick={() => onAnswer(index)}
           >
-            {isRight && '✓ '}
-            {isWrong && '✗ '}
-            {option}
+            <span className="pick">{isRight ? '✓' : isWrong ? '✗' : ''}</span>
+            <span>{option}</span>
           </button>
         );
       })}

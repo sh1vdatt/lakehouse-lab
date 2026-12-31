@@ -67,9 +67,10 @@ describe('commits', () => {
     expect(commitFileName(1234)).toBe('00000000000000001234.json');
   });
 
-  it('writes protocol and metaData in version 0, and no data files', () => {
+  it('writes commitInfo, protocol and metaData in version 0, and no data files', () => {
     const { state } = run([create]);
     expect(state.log[0]?.actions.map((action) => Object.keys(action))).toEqual([
+      ['commitInfo'],
       ['protocol'],
       ['metaData'],
     ]);

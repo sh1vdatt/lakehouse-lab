@@ -1,3 +1,4 @@
+import { appendInfo, createTableInfo } from './commitInfo';
 import { commitFileName, replay } from './log';
 import { createRandom } from './random';
 import { makeAddFile, nextOrderId, SCHEMA_STRING } from './sampleData';
@@ -37,6 +38,7 @@ function createTable(state: TableState, action: ActionOf<'createTable'>): ApplyR
   }
   const random = createRandom(state.randomState);
   const commit = nextCommit(state.log, [
+    { commitInfo: createTableInfo(action.at) },
     // Reader 1 and writer 2 is the protocol's own example, and needs no table features.
     // Fabric, Databricks and open-source Delta may choose other defaults.
     // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#protocol-evolution
@@ -88,10 +90,10 @@ function append(state: TableState, action: ActionOf<'append'>): ApplyResult {
   // Step 2: a single commit makes all of them visible together, because the commit
   // file is the unit of atomicity.
   // https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries
-  const commit = nextCommit(
-    state.log,
-    adds.map((add) => ({ add })),
-  );
+  const commit = nextCommit(state.log, [
+    { commitInfo: appendInfo(at) },
+    ...adds.map((add) => ({ add })),
+  ]);
 
   return {
     state: {

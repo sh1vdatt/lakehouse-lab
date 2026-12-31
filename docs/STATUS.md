@@ -1,21 +1,30 @@
 # Status
 
-_Last updated: 2026-12-31 (build order step 2: engine for append, log and read)_
+_Last updated: 2026-12-31 (build order step 3: Files view and Log view)_
 
 ## Done
+
+### Step 3: Files view and Log view (not committed yet)
+- Every commit now starts with `commitInfo` (`timestamp`, `operation`, `operationParameters`), in `src/engine/commitInfo.ts`. Names follow open-source Delta: `CREATE TABLE` and `WRITE`. Replay ignores it.
+- `src/engine/inspect.ts`: file states (active, removed, orphan), storage totals and commit summaries. The UI takes every table fact from here.
+- `src/ui/`: `FilesView`, `LogView`, `Controls`, `styles.css`, and `session.ts` (fixed seed, clock, button presets).
+- Both add buttons write 1,000,000 rows, as 1 file or 20, so only the file count differs.
+- The clock starts at 2026-01-01 00:00 UTC and moves 1 minute per action.
+- Block area follows bytes on a fixed scale, with a 52px minimum (44px was too small for the labels).
+- 43 tests. Lint, tests and build pass.
+- Checked in headless Chrome at 1280, 768, 375 and 320px, using the keyboard only: no sideways scrolling, no console errors.
 
 ### Step 2: engine
 - `apply(state, action) -> { state, events }` in `src/engine/apply.ts`, with `createTable`, `append` and `read`. Errors come back as events and leave the state unchanged.
 - `log.ts`: commit file names, commit text (one JSON action per line) and log replay, including `remove`.
 - `random.ts`: seeded generator. `sampleData.ts`: the made-up `orders` table. `types.ts`: all types.
 - Files on disk and the log are separate. Only a replay of the log says which files are active.
-- Delta rules checked against `PROTOCOL.md` on 2026-12-31, with links in the code comments. Nothing is marked `[VERIFY]`.
+- Delta rules checked against `PROTOCOL.md` on 2026-12-31, with links in the code comments. Nothing in step 2 is marked `[VERIFY]`.
 - `tests/engine.test.ts`: 27 tests. Lint, all 28 tests and the build pass.
 
 Simplifications to remember:
 - A read counts every active file in full. No data skipping, column pruning or simulated time.
 - File sizes and stats are invented. The UI must label them "simulated".
-- Commits have no `commitInfo`. It is optional here, but real tables usually have it.
 - A file is identified by path alone, because deletion vectors are not modelled.
 
 ### Step 1: project setup
@@ -36,11 +45,14 @@ Simplifications to remember:
 - Live at https://sh1vdatt.github.io/lakehouse-lab/ (HTTP 200, title "Lakehouse Lab", script path correct).
 
 ## Not verified
+- `[VERIFY]` in `commitInfo.ts`: the exact create table values of `isManaged` and an empty `description`, and the clustering parameter that is left out.
+- "Removed" and "Orphan" are tested in the engine, but no button creates them, so they have not been seen on screen.
+- The components have no automated tests (that needs a new dependency). No real phone, Safari, Firefox or screen reader was tried.
 - The engine has not been compared with a real Delta table (spec scene 12).
 - The protocol versions written (reader 1, writer 2) are the protocol's example. What Fabric, Databricks or open-source Delta write by default was not checked.
-- The live page has not been opened in a real browser or on a phone. Only HTTP checks were done.
+- The live page still shows step 1 and has not been opened on a phone.
 - The licence is not chosen yet. `package.json` says `UNLICENSED` until we add one (the spec suggests MIT).
 
 ## Next step
-1. Open the live link on a laptop and a phone and confirm it looks right.
-2. Build order step 3: Files view and Log view. Decide then whether to add `commitInfo`.
+1. Try step 3 on the dev server, then commit and push it.
+2. Build order step 4: scene 3 (death by small files) end to end, then show it to five people.

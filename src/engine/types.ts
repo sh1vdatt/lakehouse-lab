@@ -53,7 +53,20 @@ export type Metadata = {
   readonly createdTime?: number;
 };
 
+/**
+ * Who did what, for people reading the history. The protocol lets a writer store any
+ * valid JSON here. These are the three fields this simulation writes.
+ * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#commit-provenance-information
+ */
+export type CommitInfo = {
+  readonly timestamp: number;
+  readonly operation: string;
+  /** Lists and maps are stored as JSON text, such as "[]". */
+  readonly operationParameters: Readonly<Record<string, string | null>>;
+};
+
 export type LogAction =
+  | { readonly commitInfo: CommitInfo }
   | { readonly protocol: Protocol }
   | { readonly metaData: Metadata }
   | { readonly add: AddFile }

@@ -26,6 +26,9 @@ export function commitToText(commit: Commit): string {
  * The protocol identifies a file by path plus deletion vector id. Deletion vectors
  * are not simulated yet, so the path alone is the key here.
  *
+ * Only `add` and `remove` matter here. `commitInfo` describes the commit and never
+ * changes which files are active.
+ *
  * Order inside one commit does not matter: a commit must not hold two actions that
  * reconcile with each other, such as an add and a remove of the same file.
  * https://github.com/delta-io/delta/blob/master/PROTOCOL.md#delta-log-entries-1

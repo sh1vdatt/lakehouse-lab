@@ -1,0 +1,277 @@
+:root {
+  --text: #1c2430;
+  --muted: #55606e;
+  --line: #cbd2da;
+  --page: #f4f6f8;
+  --accent: #0b5cad;
+  --highlight: #b34700;
+  color: var(--text);
+  background: var(--page);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0 0 0.5rem;
+}
+
+h1 {
+  font-size: 1.75rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+}
+
+h3 {
+  font-size: 1rem;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.code,
+pre {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+/* Controls */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.controls button {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.controls .secondary {
+  background: #fff;
+  color: var(--accent);
+}
+
+/* minmax(0, 1fr) stops long paths from making a column wider than the screen. */
+.views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.panel {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* Files */
+.empty {
+  padding: 1.5rem;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+}
+
+.blocks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  max-height: 28rem;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.block.active {
+  background: #d9f0e3;
+  border-color: #1f7a4d;
+}
+
+.block.removed {
+  background: #e6e8eb;
+  border-color: #6b7580;
+  border-style: dashed;
+}
+
+.block.orphan {
+  background: #fdeccf;
+  border-color: #8a5a00;
+  border-style: dotted;
+}
+
+.block.highlighted {
+  box-shadow: 0 0 0 3px var(--highlight);
+}
+
+.block[aria-pressed='true'] {
+  background: var(--text);
+  color: #fff;
+}
+
+.details {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  margin: 0 0 1rem;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+caption {
+  padding-bottom: 0.25rem;
+  color: var(--muted);
+  text-align: left;
+}
+
+th,
+td {
+  padding: 0.25rem 0.5rem 0.25rem 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+
+/* Log */
+.commits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.commits li {
+  border-top: 1px solid var(--line);
+}
+
+.commit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.commit:hover {
+  background: var(--page);
+}
+
+.commit[aria-expanded='true'] {
+  box-shadow: inset 4px 0 0 var(--highlight);
+}
+
+.commit .added {
+  margin-left: auto;
+}
+
+.commit-details {
+  padding: 0.5rem;
+}
+
+.to-files {
+  display: none;
+}
+
+pre {
+  max-height: 24rem;
+  margin: 0;
+  padding: 0.75rem;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--page);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 48rem) {
+  .views {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The files sit above the log here, so offer a way back up to them. */
+  .to-files {
+    display: inline-block;
+    padding: 0.625rem 0;
+    color: var(--accent);
+  }
+}
+
+@media (max-width: 30rem) {
+  .controls {
+    flex-direction: column;
+  }
+}

@@ -25,8 +25,10 @@ export type TableWorld = {
   /** The table changed after the last query. */
   readonly isReadStale: boolean;
   readonly error: string | null;
-  /** What the last batch of actions did, for the status line. */
+  /** What the last batch of actions did, for the status line and the animation. */
   readonly events: readonly EngineEvent[];
+  /** Goes up with every batch, so a view can tell a new one from a redraw. */
+  readonly batch: number;
 };
 
 export type World = { readonly tables: readonly TableWorld[] };
@@ -43,6 +45,7 @@ export function newTable(id: string, label: string, settings: Partial<TableSetti
     isReadStale: false,
     error: null,
     events: [],
+    batch: 0,
   };
   return { ...act(empty, { type: 'createTable', name: 'orders' }), events: [] };
 }
@@ -70,7 +73,7 @@ export function act(table: TableWorld, ...steps: readonly Step[]): TableWorld {
       }
     }
   }
-  return { ...table, state, now, viewVersion, read, previousRead, isReadStale, error, events };
+  return { ...table, state, now, viewVersion, read, previousRead, isReadStale, error, events, batch: table.batch + 1 };
 }
 
 /** Queries the version on screen. A failed query leaves no result behind. */
@@ -83,12 +86,12 @@ export function runQuery(table: TableWorld): TableWorld {
 }
 
 export function advanceDays(table: TableWorld, days: number): TableWorld {
-  return { ...table, now: table.now + days * DAY_MS, events: [], error: null };
+  return { ...table, now: table.now + days * DAY_MS, events: [], error: null, batch: table.batch + 1 };
 }
 
 export function viewVersion(table: TableWorld, version: number): TableWorld {
   const latest = table.state.log.at(-1)?.version ?? 0;
-  return { ...table, viewVersion: version >= latest ? null : version, events: [], error: null };
+  return { ...table, viewVersion: version >= latest ? null : version, events: [], error: null, batch: table.batch + 1 };
 }
 
 export function setBlockTimeTravel(table: TableWorld, isOn: boolean): TableWorld {

@@ -30,7 +30,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': [
         'error',
-        { patterns: ['react', 'react-dom', 'react/*', '**/ui/**', '**/scenes/**'] },
+        { patterns: ['react', 'react-dom', 'react/*', 'three', 'three/*', '@react-three/*', '**/ui/**', '**/city/**', '**/scenes/**'] },
       ],
       'no-restricted-properties': [
         'error',
@@ -38,6 +38,13 @@ export default tseslint.config(
         { object: 'Math', property: 'random', message: 'Use the seeded generator.' },
       ],
       'no-restricted-globals': ['error', 'window', 'document', 'fetch', 'localStorage', 'performance', 'crypto'],
+    },
+  },
+  {
+    // The town only draws. It gets its facts from src/engine/inspect.ts.
+    files: ['src/city/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: ['**/engine/apply', '**/engine/writes', '**/engine/vacuum'] }],
     },
   },
 );

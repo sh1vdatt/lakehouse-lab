@@ -20,5 +20,6 @@ export const LOAD_COUNTS = [1, 10, 50, 100, 200, 500] as const;
 
 /** The same 1,000,000 rows, split over a number of loads, then queried. */
 export function tableWithLoads(id: string, label: string, count: number): TableWorld {
-  return runQuery(loadMany(newTable(id, label), count, TOTAL_ROWS / count));
+  const loaded = loadMany(newTable(id, label), count, TOTAL_ROWS / count);
+  return { ...runQuery(loaded), batch: count };
 }

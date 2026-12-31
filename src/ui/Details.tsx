@@ -3,7 +3,7 @@ import type { CommitFact, FileFact } from '../engine/inspect';
 import { formatBytes, formatCount, formatDate } from '../scenes/format';
 import { explainKind, KIND_LABELS, kindOf } from './fileText';
 
-/** The panel for a selected file or commit. The files and the log both open it. */
+/** The panel for a selected file or commit. The town, the files and the log all open it. */
 export function Details({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {

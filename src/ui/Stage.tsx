@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useMemo, useState } from 'react';
 import { tableFacts } from '../engine/inspect';
 import { commitToText } from '../engine/log';
 import { describeEvents } from '../scenes/describe';
@@ -7,14 +7,17 @@ import { viewVersion } from '../scenes/world';
 import type { TableWorld, World } from '../scenes/world';
 import { CommitDetails, Details, FileDetails } from './Details';
 import { FilesView } from './FilesView';
+import { hasWebGl, useMediaQuery } from './hooks';
 import { LogView } from './LogView';
 import { CostExplanation, QueryCard, StorageMeter } from './Meters';
 
-const TABS = ['Files', 'Log'] as const;
+const Town = lazy(() => import('../city/Town'));
+
+const TABS = ['Town', 'Files', 'Log'] as const;
 export type Tab = (typeof TABS)[number];
 
-// The choice stays while you move between scenes.
-let chosenTab: Tab = 'Files';
+// The choice stays while you move between scenes. Null means: decide by screen size.
+let chosenTab: Tab | null = null;
 function rememberTab(tab: Tab) {
   chosenTab = tab;
 }
@@ -27,17 +30,39 @@ type Props = {
 };
 
 export function Stage({ world, onChange }: Props) {
-  const [current, setCurrent] = useState<Tab>(chosenTab);
+  const isWide = useMediaQuery('(min-width: 64rem)');
+  const isSmallScreen = useMediaQuery('(max-width: 48rem)');
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const canDraw = hasWebGl();
+  const [isTownBroken, setTownBroken] = useState(!canDraw);
+  const [tab, setTab] = useState<Tab | null>(chosenTab);
   const [selection, setSelection] = useState<Selection | null>(null);
 
+  const wanted = tab ?? (isWide ? 'Town' : 'Files');
+  const current = isTownBroken && wanted === 'Town' ? 'Files' : wanted;
   const choose = (next: Tab) => {
     rememberTab(next);
-    setCurrent(next);
+    setTab(next);
   };
 
   const tables = useMemo(
     () => world.tables.map((table) => ({ table, facts: tableFacts(table.state, table.viewVersion ?? undefined) })),
     [world],
+  );
+  const townTables = useMemo(
+    () =>
+      tables.map(({ table, facts }) => {
+        const marks = table.read !== null && !table.isReadStale && table.read.version === facts.version ? table.read : null;
+        return {
+          id: table.id,
+          label: table.label,
+          facts,
+          events: table.events,
+          batch: table.batch,
+          opened: marks?.scannedPaths ?? [],
+        };
+      }),
+    [tables],
   );
   const isPair = tables.length > 1;
   const scaleMs = Math.max(...world.tables.flatMap((table) => [table.read?.cost.totalMs ?? 0, table.previousRead?.cost.totalMs ?? 0]));
@@ -56,11 +81,13 @@ export function Stage({ world, onChange }: Props) {
               aria-selected={name === current}
               aria-controls="stage-view"
               tabIndex={name === current ? 0 : -1}
+              disabled={name === 'Town' && isTownBroken}
               onClick={() => choose(name)}
               onKeyDown={(event) => {
                 const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
                 if (step === 0) return;
-                const next = TABS[(TABS.indexOf(name) + step + TABS.length) % TABS.length];
+                const names = TABS.filter((entry) => entry !== 'Town' || !isTownBroken);
+                const next = names[(names.indexOf(name) + step + names.length) % names.length];
                 if (next === undefined) return;
                 choose(next);
                 document.getElementById(`tab-${next}`)?.focus();
@@ -70,28 +97,60 @@ export function Stage({ world, onChange }: Props) {
             </button>
           ))}
         </div>
+        {isTownBroken && (
+          <p className="note">
+            {canDraw ? 'The 3D town stopped. ' : 'The 3D town needs WebGL, which is not available here. '}
+            Files and Log show everything.{' '}
+            {canDraw && (
+              <button type="button" className="link" onClick={() => setTownBroken(false)}>
+                Try again
+              </button>
+            )}
+          </p>
+        )}
+
         <div id="stage-view" role="tabpanel" aria-labelledby={`tab-${current}`} className="view">
-          <div className={isPair ? 'pair' : undefined}>
-            {tables.map(({ table, facts }) => {
-              const own = selection?.tableId === table.id ? selection : null;
-              const commit = own && 'version' in own ? facts.commits.find(({ version }) => version === own.version) : undefined;
-              return (
-                <section key={table.id} aria-label={`${current}, ${table.label}`}>
-                  {isPair && <h3>{table.label}</h3>}
-                  {current === 'Files' ? (
-                    <FilesView
-                      facts={facts}
-                      highlighted={new Set(commit?.addedPaths)}
-                      selectedPath={own && 'path' in own ? own.path : null}
-                      onSelect={(path) => setSelection({ tableId: table.id, path })}
-                    />
-                  ) : (
-                    <LogView facts={facts} selectedVersion={own && 'version' in own ? own.version : null} onSelect={(version) => setSelection({ tableId: table.id, version })} />
-                  )}
-                </section>
-              );
-            })}
-          </div>
+          {current === 'Town' && (
+            <>
+              <TownGuard onError={() => setTownBroken(true)}>
+                <Suspense fallback={<p className="town-loading">Loading the town…</p>}>
+                  <Town
+                    tables={townTables}
+                    selected={selection && 'path' in selection ? selection : null}
+                    reducedMotion={reducedMotion}
+                    isSmallScreen={isSmallScreen}
+                    onSelectFile={(tableId, path) => setSelection({ tableId, path })}
+                    onSelectVersion={(tableId, version) => setSelection({ tableId, version })}
+                    onLost={() => setTownBroken(true)}
+                  />
+                </Suspense>
+              </TownGuard>
+              <TownLegend />
+            </>
+          )}
+          {current !== 'Town' && (
+            <div className={isPair ? 'pair' : undefined}>
+              {tables.map(({ table, facts }) => {
+                const own = selection?.tableId === table.id ? selection : null;
+                const commit = own && 'version' in own ? facts.commits.find(({ version }) => version === own.version) : undefined;
+                return (
+                  <section key={table.id} aria-label={`${current}, ${table.label}`}>
+                    {isPair && <h3>{table.label}</h3>}
+                    {current === 'Files' ? (
+                      <FilesView
+                        facts={facts}
+                        highlighted={new Set(commit?.addedPaths)}
+                        selectedPath={own && 'path' in own ? own.path : null}
+                        onSelect={(path) => setSelection({ tableId: table.id, path })}
+                      />
+                    ) : (
+                      <LogView facts={facts} selectedVersion={own && 'version' in own ? own.version : null} onSelect={(version) => setSelection({ tableId: table.id, version })} />
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {tables.map(({ table }) => (
@@ -170,4 +229,30 @@ function SelectionDetails({ selection, world, onClose }: { selection: Selection 
       <CommitDetails commit={commit} text={commitToText(raw)} />
     </Details>
   );
+}
+
+function TownLegend() {
+  return (
+    <ul className="town-legend">
+      <li><span className="key lit" aria-hidden="true" />Lit, with a roof: in this version</li>
+      <li><span className="key dark" aria-hidden="true" />Dark, flat top: not in this version</li>
+      <li><span className="key striped" aria-hidden="true" />Striped: orphan</li>
+      <li><span className="key outline" aria-hidden="true" />Outline: deleted</li>
+      <li>Posts on the pier are commits. Pavilions are checkpoints.</li>
+    </ul>
+  );
+}
+
+/** If the town fails to load or draw, the flat views take over. */
+class TownGuard extends Component<{ onError: () => void; children: React.ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch() {
+    this.props.onError();
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }

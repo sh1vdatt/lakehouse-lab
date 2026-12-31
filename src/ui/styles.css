@@ -1,4 +1,4 @@
-/* One meaning per colour. */
+/* One meaning per colour, shared with the 3D town (src/city/materials.ts). */
 :root {
   --page: #0b1626;
   --panel: #14233a;
@@ -392,6 +392,75 @@ footer {
   align-items: center;
 }
 
+/* Town */
+.town {
+  position: relative;
+}
+
+.town-canvas,
+.town-loading {
+  height: clamp(18rem, 56vh, 40rem);
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--page);
+}
+
+.town-canvas canvas {
+  display: block;
+  cursor: grab;
+}
+
+.town-loading {
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+
+.town-buttons {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: flex;
+  gap: 0.375rem;
+}
+
+.town-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  list-style: none;
+}
+
+.key {
+  display: inline-block;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-right: 0.375rem;
+  border: 2px solid transparent;
+  vertical-align: -2px;
+}
+
+.key.lit {
+  background: var(--active);
+}
+
+.key.dark {
+  background: var(--removed);
+}
+
+.key.striped,
+.block.orphan {
+  background: repeating-linear-gradient(135deg, var(--orphan) 0 5px, #4a2a10 5px 10px);
+}
+
+.key.outline {
+  border-color: var(--removed);
+}
+
 /* Files */
 .empty {
   padding: 1.5rem;
@@ -448,7 +517,6 @@ footer {
 
 .block.orphan {
   border-color: var(--orphan);
-  background: repeating-linear-gradient(135deg, var(--orphan) 0 5px, #4a2a10 5px 10px);
 }
 
 .block.orphan span {
